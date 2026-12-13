@@ -19,7 +19,7 @@ import { oracleErrorAbi, premiumReaderAbi, premiumVaultAbi } from "./VaultABI";
 
 const PREMIUM_READER_BY_CHAIN: Record<number, Address> = {
   56: "0x00f469c5fee0504457fbf85fc7b4433edcfa8bb7",
-  97: "0x2CF1DCB536f0487D224A944Ee829aFE6b37FEb6F",
+  97: "0x1A2Dc125FB57913c5e7A0B4c4682311F319a2360",
 };
 
 function resolvePremiumReader(chainId: number): Address | undefined {
@@ -79,6 +79,7 @@ interface InviterCheckState {
   checking: boolean;
   valid: boolean | null;
   reason: "self" | "userIsRoot" | "unqualified" | null;
+  checkError?: boolean;
 }
 
 interface TicketPageMeta {
@@ -1045,7 +1046,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const loadSeqRef = useRef(0);
   const pageSeqRef = useRef(0);
   const inviterSeqRef = useRef(0);
-  const inFlightRef = useRef(false);
+  const txTokenSeqRef = useRef(0);
+  const activeTxTokenRef = useRef(0);
 
   const [snapshot, setSnapshot] = useState<VaultSnapshot | null>(null);
   const [usingPreviewData, setUsingPreviewData] = useState(false);
@@ -1219,16 +1221,18 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     loadSeqRef.current += 1;
     pageSeqRef.current += 1;
     inviterSeqRef.current += 1;
+    activeTxTokenRef.current = 0;
     setSnapshot(null);
+    setUsingPreviewData(false);
     setReadError(null);
     setError(null);
     setActionError(null);
     setTicketPageIndex(0);
-    setInviterCheck({ candidate: "", checking: false, valid: null, reason: null });
+    setLoadingPage(false);
+    setInviterCheck({ candidate: "", checking: false, valid: null, reason: null, checkError: false });
     setBusyAction(null);
     setBusyKind(null);
     setBusyStage(null);
-    inFlightRef.current = false;
   }, [scopeKey]);
 
   const loadData = useCallback(
@@ -1236,6 +1240,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       const capturedScope = scopeKey;
       if (scopeKeyRef.current !== capturedScope) return null;
       const seq = ++loadSeqRef.current;
+      pageSeqRef.current += 1;
       const currentNow = Math.floor(Date.now() / 1000);
       const targetPage = Math.max(0, pageOverride ?? ticketPageRef.current);
 
@@ -1682,12 +1687,15 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
       const capturedScope = scopeKey;
       if (scopeKeyRef.current !== capturedScope) return;
+      loadSeqRef.current += 1;
       const pSeq = ++pageSeqRef.current;
       setLoadingPage(true);
       try {
-        const pageRaw = await sdk.readContract<{
+        let resolvedPageNum = safePage;
+        let pageRaw = await sdk.readContract<{
           meta: {
             snapshotBlock: bigint;
+            snapshotTimestamp: bigint;
             offset: bigint;
             limit: bigint;
             nextOffset: bigint;
@@ -1710,14 +1718,45 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         if (!mountedRef.current || scopeKeyRef.current !== capturedScope || pageSeqRef.current !== pSeq) {
           return;
         }
-        const now = Math.floor(Date.now() / 1000);
-        setTicketPageIndex(safePage);
+        const pageTotal = Number(pageRaw.meta.total);
+        if (safePage > 0 && pageTotal > 0 && pageRaw.items.length === 0) {
+          resolvedPageNum = Math.max(0, Math.ceil(pageTotal / TICKETS_PAGE_SIZE) - 1);
+          pageRaw = await sdk.readContract<{
+            meta: {
+              snapshotBlock: bigint;
+              snapshotTimestamp: bigint;
+              offset: bigint;
+              limit: bigint;
+              nextOffset: bigint;
+              total: bigint;
+              hasMore: boolean;
+            };
+            items: readonly ReaderTicketSnapshot[];
+          }>({
+            contract: "PremiumReader",
+            address: readerAddress,
+            abi: premiumReaderAbi,
+            functionName: "userTicketsPage",
+            args: [
+              context.vaultAddress,
+              context.userAddress,
+              BigInt(resolvedPageNum * TICKETS_PAGE_SIZE),
+              BigInt(TICKETS_PAGE_SIZE),
+            ],
+          });
+          if (!mountedRef.current || scopeKeyRef.current !== capturedScope || pageSeqRef.current !== pSeq) {
+            return;
+          }
+        }
+        const chainNow = Number(pageRaw.meta.snapshotTimestamp) || Math.floor(Date.now() / 1000);
+        ticketPageRef.current = resolvedPageNum;
+        setTicketPageIndex(resolvedPageNum);
         setSnapshot((prev) =>
           prev
             ? {
                 ...prev,
                 pagedTickets: pageRaw.items.map((item) =>
-                  mapReaderTicket(item, prev.config.lockDays, now, releaseCycleSeconds(context.chainId)),
+                  mapReaderTicket(item, prev.config.lockDays, chainNow, releaseCycleSeconds(context.chainId)),
                 ),
                 ticketPageMeta: {
                   snapshotBlock: pageRaw.meta.snapshotBlock,
@@ -1748,7 +1787,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   useEffect(() => {
     void loadData();
     const timer = setInterval(() => {
-      if (!inFlightRef.current) {
+      if (activeTxTokenRef.current === 0) {
         void loadData();
       }
     }, 20_000);
@@ -1756,9 +1795,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   }, [loadData]);
 
   useEffect(() => {
-    if (!usingPreviewData) return;
+    if (!usingPreviewData || context.extraConfig?.previewFixture !== true) return;
     setSnapshot(buildPreviewSnapshot(marketPhase !== "internal-market", Math.floor(Date.now() / 1000)));
-  }, [marketPhase, usingPreviewData]);
+  }, [context.extraConfig?.previewFixture, marketPhase, usingPreviewData]);
 
   // Real-time inviter pre-validation via PremiumReader.checkInviter
   useEffect(() => {
@@ -1787,6 +1826,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     const timer = setTimeout(() => {
       void sdk
         .readContract<{
+          alreadyFinalized: boolean;
           isSelf: boolean;
           userIsRoot: boolean;
           candidateValid: boolean;
@@ -1801,6 +1841,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           if (!mountedRef.current || scopeKeyRef.current !== capturedScope || inviterSeqRef.current !== seq) {
             return;
           }
+          if (res.alreadyFinalized) {
+            setInviterCheck({ candidate: trimmed, checking: false, valid: null, reason: null, checkError: false });
+            return;
+          }
           const reason = res.candidateValid
             ? null
             : res.isSelf
@@ -1813,13 +1857,14 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             checking: false,
             valid: res.candidateValid,
             reason,
+            checkError: false,
           });
         })
         .catch(() => {
           if (!mountedRef.current || scopeKeyRef.current !== capturedScope || inviterSeqRef.current !== seq) {
             return;
           }
-          setInviterCheck({ candidate: trimmed, checking: false, valid: null, reason: null });
+          setInviterCheck({ candidate: trimmed, checking: false, valid: null, reason: null, checkError: true });
         });
     }, 250);
 
@@ -1857,7 +1902,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     const allowed: InjectTargetKey[] = ["floor", "dividend"];
     if (buybackEnabled) allowed.push("buyback");
     if (referralEnabled) allowed.push("referral");
-    if (buybackEnabled) allowed.push("trigger");
+    if (buybackEnabled && !isNativeQuote) allowed.push("trigger");
     if (!allowed.includes(injectTarget)) {
       setInjectTarget("floor");
       setInjectInput("");
@@ -1940,6 +1985,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   // Per-entry pre-flight validation messages (prevents clickable dead-end buttons)
   const stakeBlockError = useMemo(() => {
     if (usingPreviewData || !hasRealSnapshot || !context.userAddress) return null;
+    if (active.activeTicketCount >= 10) {
+      return t("errors.maxActiveStakes");
+    }
     if (parsedStakeAmount <= 0n) return null;
     if (active.config.minStakePrincipal > 0n && parsedStakeAmount < active.config.minStakePrincipal) {
       return t("errors.belowMinStake");
@@ -1953,6 +2001,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     const trimmedInv = inviterInput.trim();
     if (referralEnabled && !userIsRootInviter && !active.userBindingFinalized && trimmedInv) {
       if (!isValidAddress(trimmedInv)) return t("errors.invalidInviterFormat");
+      if (inviterCheck.candidate === trimmedInv && inviterCheck.checkError) {
+        return t("stake.inviterCheckFailed");
+      }
       if (inviterCheck.candidate === trimmedInv && inviterCheck.valid === false) {
         if (inviterCheck.reason === "self") return t("stake.inviterInvalidSelf");
         if (inviterCheck.reason === "userIsRoot") return t("stake.inviterInvalidRoot");
@@ -1961,6 +2012,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     }
     return null;
   }, [
+    active.activeTicketCount,
     active.config.minStakePrincipal,
     active.lockerCreationFee,
     active.userBindingFinalized,
@@ -1969,6 +2021,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     context.userAddress,
     hasRealSnapshot,
     inviterCheck.candidate,
+    inviterCheck.checkError,
     inviterCheck.reason,
     inviterCheck.valid,
     inviterInput,
@@ -1983,7 +2036,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     if (usingPreviewData || !hasRealSnapshot || !context.userAddress) return null;
     if (!effectiveDexEnabled) return null;
     if (active.floorBudget <= 0n) return t("redeem.insufficientPool");
-    if (parsedRedeemAmount > active.userQuotaAvailable && active.userQuotaAvailable > 0n) {
+    if (parsedRedeemAmount > 0n && parsedRedeemAmount > active.userQuotaAvailable) {
       return t("redeem.exceedsQuota");
     }
     if (redeemWalletNeeded > active.userTokenBalance) {
@@ -2096,11 +2149,17 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
   const setInjectByPercent = useCallback(
     (pct: number) => {
+      const isNativeInject = injectTarget === "trigger" || isNativeQuote;
       const dec = injectTarget === "trigger" ? 18 : active.quoteDecimals;
-      const value = (injectWalletBalance * BigInt(pct)) / 100n;
+      let value = (injectWalletBalance * BigInt(pct)) / 100n;
+      // Reserve small gas headroom when user clicks MAX (100%) on native BNB top-ups
+      if (isNativeInject && pct === 100) {
+        const gasBuffer = 5_000_000_000_000_000n; // 0.005 BNB
+        value = value > gasBuffer ? value - gasBuffer : 0n;
+      }
       setInjectInput(formatUnits(value, dec));
     },
-    [active.quoteDecimals, injectTarget, injectWalletBalance],
+    [active.quoteDecimals, injectTarget, injectWalletBalance, isNativeQuote],
   );
 
   const setScopePendingTx = useCallback((targetScope: string, next: PendingTxRecord | undefined) => {
@@ -2289,6 +2348,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     async <TPrepared = undefined,>(params: {
       action: WriteActionKey;
       successMessageKey: string;
+      preApproveCheck?: (initialSnapshot: VaultSnapshot) => Promise<void>;
       approval?: {
         simulate: () => Promise<{ request: Parameters<typeof sdk.writeContract>[0] }>;
         isSynced: (snap: VaultSnapshot) => boolean;
@@ -2301,8 +2361,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       initialSnapshot: VaultSnapshot;
       onConfirmedReset?: () => void;
     }): Promise<boolean> => {
-      if (inFlightRef.current) return false;
-      inFlightRef.current = true;
+      if (activeTxTokenRef.current !== 0) return false;
+      const txToken = ++txTokenSeqRef.current;
+      activeTxTokenRef.current = txToken;
       const txScope = scopeKeyRef.current;
       setBusyAction(params.action);
       setError(null);
@@ -2314,6 +2375,20 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
       try {
         if (params.approval) {
+          if (params.preApproveCheck) {
+            activeKind = "action";
+            setBusyKind("action");
+            setBusyStage("preparing");
+            await withTimeout(
+              params.preApproveCheck(latestSnapshot),
+              PREPARE_TIMEOUT_MS,
+              "PREMIUM_PREPARE_TIMEOUT",
+            );
+            if (!mountedRef.current || scopeKeyRef.current !== txScope || activeTxTokenRef.current !== txToken) {
+              return false;
+            }
+          }
+
           activeKind = "approve";
           setBusyKind("approve");
           setBusyStage("simulating");
@@ -2323,7 +2398,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             SIMULATE_TIMEOUT_MS,
             "PREMIUM_SIMULATE_TIMEOUT",
           );
-          if (!mountedRef.current || scopeKeyRef.current !== txScope) return false;
+          if (!mountedRef.current || scopeKeyRef.current !== txScope || activeTxTokenRef.current !== txToken) {
+            return false;
+          }
 
           setBusyStage("signing");
           submittedHash = await sdk.writeContract(approveSim.request);
@@ -2334,25 +2411,26 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             status: "confirming",
           });
 
-          if (mountedRef.current && scopeKeyRef.current === txScope) {
+          if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
             setBusyStage("confirming");
           }
           const approveReceipt = await sdk.waitForTx(submittedHash);
           if (approveReceipt.status !== "success") {
             setScopePendingTx(txScope, undefined);
-            if (mountedRef.current && scopeKeyRef.current === txScope) {
+            if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
               reportActionError(params.action, t("errors.txReverted"));
               void loadData();
             }
             return false;
           }
 
-          if (mountedRef.current && scopeKeyRef.current === txScope) {
+          if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
             setBusyStage("syncing");
           }
+          const confirmedApproveHash = submittedHash;
           const initialRefreshed = await finalizeConfirmedTx(
             txScope,
-            submittedHash,
+            confirmedApproveHash,
             params.action,
             "approve",
             "messages.approveSuccess",
@@ -2362,14 +2440,22 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           // Approve receipt is confirmed; clear submittedHash before Step 2 so Step 2 errors don't misattribute Step 1's hash
           submittedHash = null;
 
-          if (!mountedRef.current || scopeKeyRef.current !== txScope) return false;
+          if (!mountedRef.current || scopeKeyRef.current !== txScope || activeTxTokenRef.current !== txToken) {
+            return false;
+          }
           const synced = await waitForAllowanceSync(txScope, initialRefreshed, params.approval.isSynced);
-          if (
-            !synced ||
-            !mountedRef.current ||
-            scopeKeyRef.current !== txScope ||
-            !params.approval.isSynced(synced)
-          ) {
+          if (!mountedRef.current || scopeKeyRef.current !== txScope || activeTxTokenRef.current !== txToken) {
+            return false;
+          }
+          if (!synced || !params.approval.isSynced(synced)) {
+            setScopePendingTx(txScope, {
+              hash: confirmedApproveHash,
+              action: params.action,
+              kind: "approve",
+              status: "confirmed_syncing",
+              syncDetail: t("tx.syncDetailReader"),
+            });
+            reportActionError(params.action, t("tx.approveSyncPending"), false);
             return false;
           }
           latestSnapshot = synced;
@@ -2386,7 +2472,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             PREPARE_TIMEOUT_MS,
             "PREMIUM_PREPARE_TIMEOUT",
           );
-          if (!mountedRef.current || scopeKeyRef.current !== txScope) return false;
+          if (!mountedRef.current || scopeKeyRef.current !== txScope || activeTxTokenRef.current !== txToken) {
+            return false;
+          }
         }
 
         setBusyStage("simulating");
@@ -2395,7 +2483,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           SIMULATE_TIMEOUT_MS,
           "PREMIUM_SIMULATE_TIMEOUT",
         );
-        if (!mountedRef.current || scopeKeyRef.current !== txScope) return false;
+        if (!mountedRef.current || scopeKeyRef.current !== txScope || activeTxTokenRef.current !== txToken) {
+          return false;
+        }
 
         setBusyStage("signing");
         submittedHash = await sdk.writeContract(simulation.request);
@@ -2406,20 +2496,20 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           status: "confirming",
         });
 
-        if (mountedRef.current && scopeKeyRef.current === txScope) {
+        if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
           setBusyStage("confirming");
         }
         const receipt = await sdk.waitForTx(submittedHash);
         if (receipt.status !== "success") {
           setScopePendingTx(txScope, undefined);
-          if (mountedRef.current && scopeKeyRef.current === txScope) {
+          if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
             reportActionError(params.action, t("errors.txReverted"));
             void loadData();
           }
           return false;
         }
 
-        if (mountedRef.current && scopeKeyRef.current === txScope) {
+        if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
           setBusyStage("syncing");
         }
         await finalizeConfirmedTx(
@@ -2441,16 +2531,18 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             kind: activeKind,
             status: "unknown",
           });
-        } else if (mountedRef.current && scopeKeyRef.current === txScope) {
+        } else if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
           reportActionError(params.action, decodeContractError(nextError));
         }
         return false;
       } finally {
-        inFlightRef.current = false;
-        if (mountedRef.current && scopeKeyRef.current === txScope) {
-          setBusyAction(null);
-          setBusyKind(null);
-          setBusyStage(null);
+        if (activeTxTokenRef.current === txToken) {
+          activeTxTokenRef.current = 0;
+          if (mountedRef.current && scopeKeyRef.current === txScope) {
+            setBusyAction(null);
+            setBusyKind(null);
+            setBusyStage(null);
+          }
         }
       }
     },
@@ -2458,18 +2550,20 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   );
 
   async function handleRecheckPendingTx() {
-    if (!pendingTx || inFlightRef.current) return;
-    inFlightRef.current = true;
+    if (!pendingTx || activeTxTokenRef.current !== 0) return;
+    const txToken = ++txTokenSeqRef.current;
+    activeTxTokenRef.current = txToken;
     const txScope = scopeKeyRef.current;
     const targetTx = pendingTx;
     setBusyAction("recheck");
     setError(null);
+    setActionError(null);
 
     try {
       const receipt = await sdk.waitForTx(targetTx.hash);
       if (receipt.status !== "success") {
         setScopePendingTx(txScope, undefined);
-        if (mountedRef.current && scopeKeyRef.current === txScope) {
+        if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
           setError(t("errors.txReverted"));
           void loadData();
         }
@@ -2478,7 +2572,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
       const msgKey =
         targetTx.kind === "approve"
-          ? "messages.approveSuccess"
+          ? "messages.approveRecovered"
           : targetTx.action === "stake"
             ? "messages.stakeSuccess"
             : targetTx.action === "redeem"
@@ -2503,9 +2597,11 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     } catch {
       setScopePendingTx(txScope, { ...targetTx, status: "unknown" });
     } finally {
-      inFlightRef.current = false;
-      if (mountedRef.current && scopeKeyRef.current === txScope) {
-        setBusyAction(null);
+      if (activeTxTokenRef.current === txToken) {
+        activeTxTokenRef.current = 0;
+        if (mountedRef.current && scopeKeyRef.current === txScope) {
+          setBusyAction(null);
+        }
       }
     }
   }
@@ -2562,6 +2658,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           value: latestSnapshot.lockerCreationFee,
         });
       },
+      onConfirmedReset: () => {
+        setStakeInput("");
+        setInviterInput("");
+      },
     });
   }
 
@@ -2587,10 +2687,56 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       return;
     }
 
+    const fetchRedeemQuote = async (latestSnapshot: VaultSnapshot) => {
+      const idsArg = useUnclaimedFirst
+        ? latestSnapshot.tickets
+            .filter((item) => item.unclaimedPrincipal > 0n)
+            .map((item) => item.id)
+            .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+        : [];
+      let oracleResp: V2PoolReservesOracleResponse;
+      try {
+        oracleResp = await sdk.readOracle<V2PoolReservesOracleResponse>("v2-pool-reserves", {
+          pool: latestSnapshot.redemptionPair,
+        });
+      } catch {
+        throw new Error("PREMIUM_ORACLE_FETCH_FAILED");
+      }
+      const oracleData = encodeAbiParameters(parseAbiParameters("uint112,uint112,uint32,bytes"), [
+        BigInt(oracleResp.reserve0),
+        BigInt(oracleResp.reserve1),
+        Number(oracleResp.timestamp),
+        oracleResp.signature,
+      ]);
+      const quotePreview = await sdk.readContract<{ filledAmount: bigint; quoteOut: bigint }>({
+        contract: "PremiumReader",
+        address: readerAddress,
+        abi: premiumReaderAbi,
+        functionName: "quoteRedeemPreview",
+        args: [
+          context.vaultAddress,
+          context.userAddress as Address,
+          idsArg,
+          parsedRedeemAmount,
+          oracleData,
+        ],
+      });
+      if (quotePreview.filledAmount <= 0n || quotePreview.quoteOut <= 0n) {
+        throw new Error("PREMIUM_REDEEM_UNFILLABLE");
+      }
+      const minQuoteOut = (quotePreview.quoteOut * 9800n) / BPS_DENOM;
+      return { idsArg, oracleData, minQuoteOut };
+    };
+
     await runSimulatedWrite({
       action: "redeem",
       initialSnapshot: active,
       successMessageKey: "messages.redeemSuccess",
+      preApproveCheck: redeemNeedsApproval
+        ? async (initialSnap) => {
+            await fetchRedeemQuote(initialSnap);
+          }
+        : undefined,
       approval: redeemNeedsApproval
         ? {
             simulate: () =>
@@ -2604,46 +2750,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             isSynced: (snap) => snap.userTokenAllowance >= redeemWalletNeeded,
           }
         : undefined,
-      prepare: async (latestSnapshot) => {
-        const idsArg = useUnclaimedFirst
-          ? latestSnapshot.tickets
-              .filter((item) => item.unclaimedPrincipal > 0n)
-              .map((item) => item.id)
-              .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-          : [];
-        let oracleResp: V2PoolReservesOracleResponse;
-        try {
-          oracleResp = await sdk.readOracle<V2PoolReservesOracleResponse>("v2-pool-reserves", {
-            pool: latestSnapshot.redemptionPair,
-          });
-        } catch {
-          throw new Error("PREMIUM_ORACLE_FETCH_FAILED");
-        }
-        const oracleData = encodeAbiParameters(parseAbiParameters("uint112,uint112,uint32,bytes"), [
-          BigInt(oracleResp.reserve0),
-          BigInt(oracleResp.reserve1),
-          Number(oracleResp.timestamp),
-          oracleResp.signature,
-        ]);
-        const quotePreview = await sdk.readContract<{ filledAmount: bigint; quoteOut: bigint }>({
-          contract: "PremiumReader",
-          address: readerAddress,
-          abi: premiumReaderAbi,
-          functionName: "quoteRedeemPreview",
-          args: [
-            context.vaultAddress,
-            context.userAddress as Address,
-            idsArg,
-            parsedRedeemAmount,
-            oracleData,
-          ],
-        });
-        if (quotePreview.filledAmount <= 0n || quotePreview.quoteOut <= 0n) {
-          throw new Error("PREMIUM_REDEEM_UNFILLABLE");
-        }
-        const minQuoteOut = (quotePreview.quoteOut * 9800n) / BPS_DENOM;
-        return { idsArg, oracleData, minQuoteOut };
-      },
+      prepare: fetchRedeemQuote,
       simulate: ({ idsArg, oracleData, minQuoteOut }) =>
         sdk.simulateContract({
           contract: "vault",
@@ -2652,11 +2759,13 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           functionName: "redeem",
           args: [idsArg, parsedRedeemAmount, minQuoteOut, useUnclaimedFirst, oracleData],
         }),
+      onConfirmedReset: () => setRedeemInput(""),
     });
   }
 
   async function handleClaimPrincipal() {
     setError(null);
+    setActionError(null);
     if (claimablePrincipalIds.length === 0) return;
     if (usingPreviewData) {
       sdk.notify.info(t("messages.previewActionNote"));
@@ -2679,6 +2788,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
   async function handleClaimDividends() {
     setError(null);
+    setActionError(null);
     if (claimableDividendIds.length === 0) return;
     if (usingPreviewData) {
       sdk.notify.info(t("messages.previewActionNote"));
@@ -2701,6 +2811,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
   async function handleClaimReferral() {
     setError(null);
+    setActionError(null);
     if (active.userReferralPending <= 0n || referralClaimBlocked) return;
     if (usingPreviewData) {
       sdk.notify.info(t("messages.previewActionNote"));
@@ -2932,7 +3043,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       { key: "dividend", label: t("inject.tabDividend"), visible: true },
       { key: "buyback", label: t("inject.tabBuyback"), visible: buybackEnabled },
       { key: "referral", label: t("inject.tabReferral"), visible: referralEnabled },
-      { key: "trigger", label: t("inject.tabTrigger"), visible: buybackEnabled },
+      { key: "trigger", label: t("inject.tabTrigger"), visible: buybackEnabled && !isNativeQuote },
     ] as const
   ).filter((tab) => tab.visible);
 
@@ -3298,6 +3409,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                       />
                       {inviterCheck.checking ? (
                         <p className="text-[11px] text-[#94a3b8]">{t("stake.inviterChecking")}</p>
+                      ) : inviterCheck.checkError ? (
+                        <p className="text-[11px] text-amber-300">{t("stake.inviterCheckFailed")}</p>
                       ) : inviterCheck.valid === true ? (
                         <p className="text-[11px] text-emerald-300">{t("stake.inviterValid")}</p>
                       ) : inviterCheck.valid === false ? (
@@ -3467,7 +3580,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
               </div>
             </div>
 
-            {redeemBlockError ? (
+            {!usingPreviewData && hasRealSnapshot && active.isPremiumEnabled && !dexAvailable ? (
+              <p className="mt-3 text-xs text-amber-300">{t("redeem.fsiLagNotice")}</p>
+            ) : redeemBlockError ? (
               <p className="mt-3 text-xs text-amber-300">{redeemBlockError}</p>
             ) : null}
 

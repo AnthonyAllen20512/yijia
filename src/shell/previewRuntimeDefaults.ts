@@ -11,9 +11,9 @@ export interface PreviewRuntimeDefaults {
 const previewRuntimeDefaults: Record<string, PreviewRuntimeDefaults> = {
   "premium-lock-vault": {
     chainId: 97,
-    factoryAddress: "0xD6c959074e3C56175Ce2c80BE56cC27521186d1F",
-    tokenAddress: "0x29C098e3A41f7e72cd155DCC4c161a36dd3C7777",
-    vaultAddress: "0x720a3b271968a7CCFC796c556F75A2Baf252baBB",
+    factoryAddress: "0xe8101B68429Db65e4E47484d3AC7Fa3c68E88aAB",
+    tokenAddress: "0x594e119F9358600Af3FCF91fEA0Cf8a473DD7777",
+    vaultAddress: "0xe1D1087F789eeD4767234f8f0547695aE7F04F56",
   },
   "community-buyback-example": {
     chainId: 56,

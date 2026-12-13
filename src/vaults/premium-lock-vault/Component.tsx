@@ -91,39 +91,39 @@ interface TicketPageMeta {
   hasMore: boolean;
 }
 
-// Institutional Pro Desk Palette (Crisp dark crystal glass letting live 3D motion shine cleanly through)
-const sectionTitle = "min-w-0 text-[0.95rem] font-semibold tracking-tight text-[#f1f5f9] [text-shadow:0_1px_8px_rgba(4,6,14,0.85)]";
+// Institutional Pro Desk Palette (Translucent obsidian crystal glass letting the 3D motion backdrop shine clearly through)
+const sectionTitle = "min-w-0 text-[0.95rem] font-semibold tracking-tight text-[#f8fafc] [text-shadow:0_1px_10px_rgba(3,6,18,0.9)]";
 const glassPanel =
-  "min-w-0 rounded-xl border border-white/[0.12] bg-[#0a0e18]/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_32px_rgba(0,0,0,0.44)] backdrop-blur-[6px]";
+  "min-w-0 rounded-xl border border-white/[0.15] bg-[#070b18]/50 shadow-[inset_0_1px_0_rgba(255,255,255,0.13),0_12px_34px_rgba(2,5,16,0.52)] backdrop-blur-[3px]";
 const glassSubtle =
-  "min-w-0 rounded-lg border border-white/[0.09] bg-[#060912]/72";
+  "min-w-0 rounded-lg border border-white/[0.11] bg-[#050814]/46";
 const stakeCard =
-  "min-w-0 relative overflow-hidden rounded-xl border border-[#818cf8]/[0.26] bg-[#0a0e18]/72 shadow-[inset_0_1px_0_rgba(165,180,252,0.16),0_14px_36px_rgba(0,0,0,0.46)] backdrop-blur-[6px]";
+  "min-w-0 relative overflow-hidden rounded-xl border border-[#818cf8]/[0.32] bg-[#070b1a]/52 shadow-[inset_0_1px_0_rgba(165,180,252,0.22),0_16px_40px_rgba(2,5,18,0.56)] backdrop-blur-[3px]";
 const redeemCard =
-  "min-w-0 relative overflow-hidden rounded-xl border border-[#38bdf8]/[0.26] bg-[#0a0e18]/72 shadow-[inset_0_1px_0_rgba(125,211,252,0.16),0_14px_36px_rgba(0,0,0,0.46)] backdrop-blur-[6px]";
+  "min-w-0 relative overflow-hidden rounded-xl border border-[#38bdf8]/[0.32] bg-[#070d1a]/52 shadow-[inset_0_1px_0_rgba(125,211,252,0.22),0_16px_40px_rgba(2,5,18,0.56)] backdrop-blur-[3px]";
 
 // Crisp Pro Desk Action Buttons
 const violetActionBtn =
-  "inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#818cf8]/55 bg-[linear-gradient(180deg,#6366f1_0%,#4f46e5_100%)] px-4 text-sm font-semibold tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.32),0_4px_20px_rgba(79,70,229,0.34)] transition hover:brightness-110 active:scale-[0.99] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#818cf8] disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-none disabled:bg-[#141922] disabled:text-[#64748b] disabled:shadow-none";
+  "inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#818cf8]/60 bg-[linear-gradient(180deg,#6366f1_0%,#4f46e5_100%)] px-4 text-sm font-semibold tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.34),0_6px_22px_rgba(79,70,229,0.42)] transition hover:brightness-110 active:scale-[0.99] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#818cf8] disabled:cursor-not-allowed disabled:border-white/[0.12] disabled:bg-none disabled:bg-[#111728]/75 disabled:text-[#7c8aa5] disabled:shadow-none";
 const pearlActionBtn =
-  "inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/80 bg-[linear-gradient(180deg,#ffffff_0%,#e2e8f0_100%)] px-4 text-sm font-semibold tracking-wide text-[#090d14] shadow-[inset_0_1px_0_rgba(255,255,255,1),0_4px_20px_rgba(255,255,255,0.16)] transition hover:brightness-95 active:scale-[0.99] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-none disabled:bg-[#141922] disabled:text-[#64748b] disabled:shadow-none";
+  "inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/85 bg-[linear-gradient(180deg,#ffffff_0%,#e2e8f0_100%)] px-4 text-sm font-semibold tracking-wide text-[#090d14] shadow-[inset_0_1px_0_rgba(255,255,255,1),0_6px_22px_rgba(255,255,255,0.20)] transition hover:brightness-95 active:scale-[0.99] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:border-white/[0.12] disabled:bg-none disabled:bg-[#111728]/75 disabled:text-[#7c8aa5] disabled:shadow-none";
 const compactPearlBtn =
-  "inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/75 bg-[linear-gradient(180deg,#f8fafc_0%,#e2e8f0_100%)] px-4 text-sm font-semibold text-[#090d14] shadow-[inset_0_1px_0_rgba(255,255,255,0.95)] transition hover:brightness-95 active:scale-[0.99] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-none disabled:bg-[#141922] disabled:text-[#64748b] disabled:shadow-none";
+  "inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/80 bg-[linear-gradient(180deg,#f8fafc_0%,#e2e8f0_100%)] px-4 text-sm font-semibold text-[#090d14] shadow-[inset_0_1px_0_rgba(255,255,255,0.95)] transition hover:brightness-95 active:scale-[0.99] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:border-white/[0.12] disabled:bg-none disabled:bg-[#111728]/75 disabled:text-[#7c8aa5] disabled:shadow-none";
 const quietGlassBtn =
-  "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-white/[0.14] bg-white/[0.04] px-3.5 text-xs font-medium text-[#e2e8f0] transition hover:border-white/[0.28] hover:bg-white/[0.09] hover:text-white disabled:cursor-not-allowed disabled:opacity-45";
+  "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-white/[0.16] bg-white/[0.06] px-3.5 text-xs font-medium text-[#e2e8f0] transition hover:border-white/[0.32] hover:bg-white/[0.12] hover:text-white disabled:cursor-not-allowed disabled:opacity-45";
 const presetChipBtn =
-  "inline-flex h-8 items-center justify-center rounded-lg border border-white/[0.10] bg-[#090c11]/90 px-2 text-xs font-medium tabular-nums text-[#cbd5e1] transition hover:border-[#818cf8]/50 hover:bg-[#6366f1]/15 hover:text-white disabled:opacity-40";
+  "inline-flex h-8 items-center justify-center rounded-lg border border-white/[0.12] bg-[#070b18]/65 px-2 text-xs font-medium tabular-nums text-[#cbd5e1] transition hover:border-[#818cf8]/55 hover:bg-[#6366f1]/22 hover:text-white disabled:opacity-40";
 
-const barTrack = "overflow-hidden rounded-full bg-white/[0.08] ring-1 ring-inset ring-white/[0.05]";
+const barTrack = "overflow-hidden rounded-full bg-white/[0.10] ring-1 ring-inset ring-white/[0.06]";
 const iridescentBarFill =
-  "h-full rounded-full bg-[linear-gradient(90deg,#4f46e5_0%,#818cf8_55%,#38bdf8_100%)] shadow-[0_0_12px_rgba(99,102,241,0.55)] motion-safe:transition-[width] motion-safe:duration-500";
+  "h-full rounded-full bg-[linear-gradient(90deg,#4f46e5_0%,#818cf8_50%,#38bdf8_100%)] shadow-[0_0_14px_rgba(56,189,248,0.65)] motion-safe:transition-[width] motion-safe:duration-500";
 
-// Animated 360° Orbiting Perimeter Border Beam (constant-speed glowing comet wrapping all 4 rounded sides)
+// Animated 360° Orbiting Perimeter Border Beam (exact pixel-perimeter comet wrapping seamlessly around all 4 rounded sides)
 function TopLaserBeam({
   color,
   glowColor,
   delayMs = 0,
-  durationMs = 22000,
+  durationMs = 24000,
   radius = 12,
 }: {
   color: string;
@@ -154,24 +154,44 @@ function TopLaserBeam({
     return () => observer.disconnect();
   }, []);
 
+  const inset = 1;
+  const rectW = Math.max(0, size.w - inset * 2);
+  const rectH = Math.max(0, size.h - inset * 2);
+  const rx = Math.max(0, Math.min(radius - inset, Math.floor(Math.min(rectW, rectH) / 2)));
+  const perim =
+    rectW > 2 && rectH > 2
+      ? 2 * (rectW - 2 * rx + (rectH - 2 * rx)) + 2 * Math.PI * rx
+      : 0;
+  const trailLen = Math.max(48, Math.min(220, perim * 0.2));
+  const coreLen = Math.max(24, Math.min(110, perim * 0.1));
+  const headLen = Math.max(8, Math.min(26, perim * 0.025));
+
   useEffect(() => {
-    if (size.w <= 4 || size.h <= 4) return;
+    if (perim <= 20) return;
     const opts: KeyframeAnimationOptions = {
       duration: durationMs,
       delay: delayMs,
       iterations: Infinity,
       easing: "linear",
     };
+    const coreLeadShift = trailLen - coreLen;
+    const headLeadShift = trailLen - headLen;
     const trailAnim = trailRef.current?.animate(
-      [{ strokeDashoffset: 0 }, { strokeDashoffset: -100 }],
+      [{ strokeDashoffset: "0px" }, { strokeDashoffset: `${-perim}px` }],
       opts,
     );
     const coreAnim = coreRef.current?.animate(
-      [{ strokeDashoffset: -10 }, { strokeDashoffset: -110 }],
+      [
+        { strokeDashoffset: `${-coreLeadShift}px` },
+        { strokeDashoffset: `${-(coreLeadShift + perim)}px` },
+      ],
       opts,
     );
     const headAnim = headRef.current?.animate(
-      [{ strokeDashoffset: -20.5 }, { strokeDashoffset: -120.5 }],
+      [
+        { strokeDashoffset: `${-headLeadShift}px` },
+        { strokeDashoffset: `${-(headLeadShift + perim)}px` },
+      ],
       opts,
     );
     return () => {
@@ -179,14 +199,11 @@ function TopLaserBeam({
       coreAnim?.cancel();
       headAnim?.cancel();
     };
-  }, [delayMs, durationMs, size.h, size.w]);
-
-  const inset = 1;
-  const rx = Math.max(0, Math.min(radius - inset, Math.floor(Math.min(size.w, size.h) / 2) - inset));
+  }, [coreLen, delayMs, durationMs, headLen, perim, trailLen]);
 
   return (
     <div ref={hostRef} aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-[inherit]">
-      {size.w > 4 && size.h > 4 ? (
+      {perim > 20 ? (
         <svg
           width={size.w}
           height={size.h}
@@ -198,12 +215,12 @@ function TopLaserBeam({
           <rect
             x={inset}
             y={inset}
-            width={size.w - inset * 2}
-            height={size.h - inset * 2}
+            width={rectW}
+            height={rectH}
             rx={rx}
             ry={rx}
             stroke={color}
-            strokeOpacity={0.18}
+            strokeOpacity={0.22}
             strokeWidth={1}
           />
           {/* Soft glowing outer comet trail */}
@@ -211,16 +228,15 @@ function TopLaserBeam({
             ref={trailRef}
             x={inset}
             y={inset}
-            width={size.w - inset * 2}
-            height={size.h - inset * 2}
+            width={rectW}
+            height={rectH}
             rx={rx}
             ry={rx}
-            pathLength={100}
             stroke={color}
-            strokeOpacity={0.55}
-            strokeWidth={3.5}
+            strokeOpacity={0.48}
+            strokeWidth={2.6}
             strokeLinecap="round"
-            strokeDasharray="24 76"
+            strokeDasharray={`${trailLen.toFixed(1)} ${Math.max(1, perim - trailLen).toFixed(1)}`}
             style={{ filter: `drop-shadow(0 0 6px ${glowColor})` }}
           />
           {/* Crisp neon beam core */}
@@ -228,33 +244,31 @@ function TopLaserBeam({
             ref={coreRef}
             x={inset}
             y={inset}
-            width={size.w - inset * 2}
-            height={size.h - inset * 2}
+            width={rectW}
+            height={rectH}
             rx={rx}
             ry={rx}
-            pathLength={100}
             stroke={color}
-            strokeOpacity={0.95}
-            strokeWidth={1.8}
+            strokeOpacity={0.92}
+            strokeWidth={1.6}
             strokeLinecap="round"
-            strokeDasharray="14 86"
+            strokeDasharray={`${coreLen.toFixed(1)} ${Math.max(1, perim - coreLen).toFixed(1)}`}
             style={{ filter: `drop-shadow(0 0 4px ${color})` }}
           />
-          {/* White-hot leading comet tip */}
+          {/* Smooth leading luminous tip */}
           <rect
             ref={headRef}
             x={inset}
             y={inset}
-            width={size.w - inset * 2}
-            height={size.h - inset * 2}
+            width={rectW}
+            height={rectH}
             rx={rx}
             ry={rx}
-            pathLength={100}
             stroke="#ffffff"
-            strokeOpacity={0.95}
-            strokeWidth={1.6}
+            strokeOpacity={0.92}
+            strokeWidth={1.5}
             strokeLinecap="round"
-            strokeDasharray="3.5 96.5"
+            strokeDasharray={`${headLen.toFixed(1)} ${Math.max(1, perim - headLen).toFixed(1)}`}
             style={{ filter: `drop-shadow(0 0 5px ${color})` }}
           />
         </svg>
@@ -263,7 +277,8 @@ function TopLaserBeam({
   );
 }
 
-// Cinema-Grade 3D Motion Backdrop: Advancing 3D Perspective Grid + Rotating 3D Geodesic Vault Core + Live 3D Constellation Lattice
+// High-Clarity Cinema-Grade 3D Motion Backdrop:
+// Flowing Luminous Aurora Waves + Crisp Advancing 3D Perspective Grid + Rotating Dual-Gyro Geodesic Vault Cores + 3D Constellation & Comets
 function ProGridCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -299,7 +314,7 @@ function ProGridCanvas() {
       }
     }
 
-    // 2. Build 68 live 3D drifting constellation star nodes
+    // 2. Build 74 live 3D drifting constellation star nodes
     interface StarNode {
       x: number;
       y: number;
@@ -311,7 +326,7 @@ function ProGridCanvas() {
       phase: number;
     }
     const hues: readonly ("cyan" | "indigo" | "violet")[] = ["cyan", "indigo", "violet"];
-    const nodes: StarNode[] = Array.from({ length: 68 }, (_, i) => {
+    const nodes: StarNode[] = Array.from({ length: 74 }, (_, i) => {
       const s1 = Math.sin(i * 12.9898) * 43758.5453;
       const s2 = Math.sin(i * 78.233) * 24634.6345;
       const s3 = Math.sin(i * 45.164) * 19532.1234;
@@ -319,14 +334,14 @@ function ProGridCanvas() {
       const r2 = s2 - Math.floor(s2);
       const r3 = s3 - Math.floor(s3);
       return {
-        x: (r1 - 0.5) * 2.4,
-        y: (r2 - 0.5) * 1.6,
-        z: 0.4 + r3 * 2.2,
+        x: (r1 - 0.5) * 2.5,
+        y: (r2 - 0.5) * 1.7,
+        z: 0.35 + r3 * 2.2,
         vx: ((i % 7) - 3) * 0.022,
         vy: ((i % 5) - 2) * 0.018,
-        vz: -0.045 - (i % 4) * 0.015,
+        vz: -0.045 - (i % 4) * 0.014,
         hue: hues[i % 3],
-        phase: i * 0.9,
+        phase: i * 0.87,
       };
     });
 
@@ -339,12 +354,12 @@ function ProGridCanvas() {
       len: number;
       color: string;
     }
-    const arcs: ShootingArc[] = Array.from({ length: 7 }, (_, i) => ({
-      x: (i * 230) % 1200,
-      y: 60 + ((i * 140) % 620),
-      vx: 165 + (i % 4) * 45,
-      vy: -32 + (i % 3) * 24,
-      len: 120 + (i % 3) * 45,
+    const arcs: ShootingArc[] = Array.from({ length: 9 }, (_, i) => ({
+      x: (i * 190) % 1300,
+      y: 50 + ((i * 135) % 800),
+      vx: 155 + (i % 4) * 42,
+      vy: -26 + (i % 3) * 20,
+      len: 140 + (i % 3) * 55,
       color: i % 2 === 0 ? "#38bdf8" : "#c084fc",
     }));
 
@@ -381,116 +396,195 @@ function ProGridCanvas() {
 
       ctx.clearRect(0, 0, width, height);
 
-      // --- LAYER 1: Advancing 3D Perspective Infinite Grid Floor ---
-      const horizonY = height * 0.44;
+      // --- LAYER 0: Flowing Volumetric Aurora Energy Ribbons ---
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const ribbons = [
+        { yBase: height * 0.24, amp: 46, freq: 0.0024, speed: 0.42, c1: "rgba(56, 189, 248, 0.16)", c2: "rgba(99, 102, 241, 0.22)", stroke: "rgba(125, 211, 252, 0.34)" },
+        { yBase: height * 0.56, amp: 54, freq: 0.0020, speed: -0.34, c1: "rgba(139, 92, 246, 0.18)", c2: "rgba(56, 189, 248, 0.14)", stroke: "rgba(196, 181, 253, 0.30)" },
+        { yBase: height * 0.82, amp: 38, freq: 0.0028, speed: 0.28, c1: "rgba(56, 189, 248, 0.14)", c2: "rgba(168, 85, 247, 0.18)", stroke: "rgba(165, 180, 252, 0.28)" },
+      ];
+      for (const rib of ribbons) {
+        const grad = ctx.createLinearGradient(0, rib.yBase - 90, 0, rib.yBase + 130);
+        grad.addColorStop(0, "rgba(0,0,0,0)");
+        grad.addColorStop(0.38, rib.c1);
+        grad.addColorStop(0.68, rib.c2);
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+
+        ctx.beginPath();
+        const step = Math.max(24, Math.floor(width / 48));
+        for (let x = 0; x <= width + step; x += step) {
+          const y =
+            rib.yBase +
+            Math.sin(x * rib.freq + t * rib.speed) * rib.amp +
+            Math.cos(x * rib.freq * 1.7 - t * rib.speed * 0.7) * (rib.amp * 0.42);
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = rib.stroke;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        ctx.lineTo(width + step, rib.yBase + 130);
+        ctx.lineTo(0, rib.yBase + 130);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // --- LAYER 1: Crisp Luminous Advancing 3D Perspective Grid Floor ---
+      const horizonY = height * 0.42;
       const vanishX = width * 0.5;
-      const floorDepth = 16;
-      const scrollZ = (t * 1.15) % 1;
+      const floorDepth = 18;
+      const scrollZ = (t * 0.85) % 1;
 
       ctx.save();
-      ctx.lineWidth = 1;
-      // Perspective longitudinal rails
-      const numRails = 22;
+      // Vanishing horizon solar-cyan bloom
+      const hBloom = ctx.createRadialGradient(vanishX, horizonY, 0, vanishX, horizonY, width * 0.46);
+      hBloom.addColorStop(0, "rgba(56, 189, 248, 0.24)");
+      hBloom.addColorStop(0.45, "rgba(99, 102, 241, 0.12)");
+      hBloom.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = hBloom;
+      ctx.fillRect(0, horizonY - height * 0.25, width, height * 0.5);
+
+      ctx.lineWidth = 1.15;
+      const numRails = 24;
       for (let i = -numRails / 2; i <= numRails / 2; i++) {
         const spread = i / (numRails / 2);
-        const topX = vanishX + spread * width * 0.16;
-        const botX = vanishX + spread * width * 1.25;
-        const distFade = Math.max(0.04, 0.24 - Math.abs(spread) * 0.16);
+        const topX = vanishX + spread * width * 0.18;
+        const botX = vanishX + spread * width * 1.32;
+        const distFade = Math.max(0.08, 0.44 - Math.abs(spread) * 0.24);
         const grad = ctx.createLinearGradient(topX, horizonY, botX, height);
         grad.addColorStop(0, "rgba(99, 102, 241, 0)");
-        grad.addColorStop(0.25, `rgba(99, 102, 241, ${distFade})`);
-        grad.addColorStop(0.85, `rgba(56, 189, 248, ${distFade * 1.2})`);
-        grad.addColorStop(1, "rgba(56, 189, 248, 0.04)");
+        grad.addColorStop(0.18, `rgba(129, 140, 248, ${distFade})`);
+        grad.addColorStop(0.75, `rgba(56, 189, 248, ${distFade * 1.25})`);
+        grad.addColorStop(1, "rgba(56, 189, 248, 0.12)");
         ctx.strokeStyle = grad;
         ctx.beginPath();
         ctx.moveTo(topX, horizonY);
         ctx.lineTo(botX, height);
         ctx.stroke();
       }
-      // Advancing horizontal depth lines (smooth forward motion!)
       for (let j = 0; j < floorDepth; j++) {
         const zNorm = (j + scrollZ) / floorDepth;
-        const persp = Math.pow(zNorm, 2.25);
+        const persp = Math.pow(zNorm, 2.15);
         const y = horizonY + persp * (height - horizonY);
-        const alpha = Math.sin(zNorm * Math.PI) * 0.28;
-        ctx.strokeStyle = j % 3 === 0 ? `rgba(56, 189, 248, ${alpha * 1.25})` : `rgba(129, 140, 248, ${alpha})`;
+        const alpha = Math.sin(zNorm * Math.PI) * 0.46;
+        ctx.strokeStyle =
+          j % 3 === 0
+            ? `rgba(56, 189, 248, ${Math.min(0.65, alpha * 1.35)})`
+            : `rgba(129, 140, 248, ${alpha})`;
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(width, y);
         ctx.stroke();
       }
-      // Subtle horizon glow line
       const hGrad = ctx.createLinearGradient(0, horizonY, width, horizonY);
       hGrad.addColorStop(0, "rgba(56, 189, 248, 0)");
-      hGrad.addColorStop(0.3, "rgba(129, 140, 248, 0.34)");
-      hGrad.addColorStop(0.5, "rgba(56, 189, 248, 0.55)");
-      hGrad.addColorStop(0.7, "rgba(192, 132, 252, 0.34)");
+      hGrad.addColorStop(0.22, "rgba(129, 140, 248, 0.55)");
+      hGrad.addColorStop(0.5, "rgba(125, 211, 252, 0.85)");
+      hGrad.addColorStop(0.78, "rgba(192, 132, 252, 0.55)");
       hGrad.addColorStop(1, "rgba(192, 132, 252, 0)");
       ctx.strokeStyle = hGrad;
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(0, horizonY);
       ctx.lineTo(width, horizonY);
       ctx.stroke();
       ctx.restore();
 
-      // --- LAYER 2: Two Sculpted 3D Rotating Geodesic Crystal Wireframe Vault Cores ---
+      // --- LAYER 2: Sculpted Luminous 3D Rotating Geodesic Crystal Wireframe Vault Cores ---
       const cores = [
-        { cx: width * 0.80, cy: height * 0.28, radius: Math.min(width, height) * 0.25, rx: t * 0.32, ry: t * 0.45, rz: t * 0.14, stroke: "rgba(56, 189, 248, 0.44)", nodeCol: "#7dd3fc" },
-        { cx: width * 0.18, cy: height * 0.72, radius: Math.min(width, height) * 0.21, rx: -t * 0.26, ry: -t * 0.38, rz: t * 0.18, stroke: "rgba(168, 85, 247, 0.40)", nodeCol: "#d8b4fe" },
+        {
+          cx: width * 0.82,
+          cy: height * 0.22,
+          radius: Math.min(width, height) * 0.22,
+          rx: t * 0.26,
+          ry: t * 0.38,
+          rz: t * 0.12,
+          rgb: "56, 189, 248",
+          nodeCol: "#bae6fd",
+        },
+        {
+          cx: width * 0.20,
+          cy: height * 0.78,
+          radius: Math.min(width, height) * 0.20,
+          rx: -t * 0.22,
+          ry: -t * 0.32,
+          rz: t * 0.15,
+          rgb: "192, 132, 252",
+          nodeCol: "#e9d5ff",
+        },
       ];
 
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
       for (const core of cores) {
+        // Core inner ambient energy orb
+        const coreGlow = ctx.createRadialGradient(core.cx, core.cy, 0, core.cx, core.cy, core.radius * 1.45);
+        coreGlow.addColorStop(0, `rgba(${core.rgb}, 0.26)`);
+        coreGlow.addColorStop(0.5, `rgba(${core.rgb}, 0.08)`);
+        coreGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = coreGlow;
+        ctx.beginPath();
+        ctx.arc(core.cx, core.cy, core.radius * 1.45, 0, Math.PI * 2);
+        ctx.fill();
+
         const projected = rawVerts.map(([vx, vy, vz]) => {
           const [rx, ry, rz] = rotate3D(vx, vy, vz, core.rx, core.ry, core.rz);
           const fov = 3.2 / (3.2 - rz);
           return { x: core.cx + rx * core.radius * fov, y: core.cy + ry * core.radius * fov, z: rz };
         });
 
-        // Outer gyroscopic halo ring around each geodesic core
-        ctx.save();
-        ctx.translate(core.cx, core.cy);
-        ctx.rotate(core.ry * 0.4);
-        ctx.scale(1, 0.36);
-        ctx.strokeStyle = core.stroke;
-        ctx.lineWidth = 1.25;
-        ctx.beginPath();
-        ctx.arc(0, 0, core.radius * 1.38, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
+        // Dual gyroscopic orbital halo rings
+        for (const ring of [
+          { angle: core.ry * 0.42, sy: 0.34, scaleR: 1.36, alpha: 0.56 },
+          { angle: -core.rx * 0.55 + 1.05, sy: 0.42, scaleR: 1.18, alpha: 0.38 },
+        ]) {
+          ctx.save();
+          ctx.translate(core.cx, core.cy);
+          ctx.rotate(ring.angle);
+          ctx.scale(1, ring.sy);
+          ctx.strokeStyle = `rgba(${core.rgb}, ${ring.alpha})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(0, 0, core.radius * ring.scaleR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
 
         // Geodesic wireframe edges
-        ctx.lineWidth = 1.15;
+        ctx.lineWidth = 1.4;
         for (const [a, b] of icoEdges) {
           const pa = projected[a];
           const pb = projected[b];
-          const depthAlpha = 0.22 + 0.48 * Math.max(0, (pa.z + pb.z + 2) / 4);
-          ctx.strokeStyle = core.nodeCol === "#7dd3fc"
-            ? `rgba(56, 189, 248, ${depthAlpha})`
-            : `rgba(192, 132, 252, ${depthAlpha})`;
+          const depthAlpha = 0.34 + 0.56 * Math.max(0, (pa.z + pb.z + 2) / 4);
+          ctx.strokeStyle = `rgba(${core.rgb}, ${depthAlpha})`;
           ctx.beginPath();
           ctx.moveTo(pa.x, pa.y);
           ctx.lineTo(pb.x, pb.y);
           ctx.stroke();
         }
 
-        // Crisp glowing vertices
+        // Bright glowing crystal vertices
         for (const pt of projected) {
-          const r = 1.8 + Math.max(0, (pt.z + 1) * 1.1);
-          const glow = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, r * 3.5);
+          const r = 2.1 + Math.max(0, (pt.z + 1) * 1.3);
+          const glow = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, r * 4.2);
           glow.addColorStop(0, "#ffffff");
-          glow.addColorStop(0.4, core.nodeCol);
+          glow.addColorStop(0.35, core.nodeCol);
           glow.addColorStop(1, "rgba(0,0,0,0)");
           ctx.fillStyle = glow;
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, r * 3.5, 0, Math.PI * 2);
+          ctx.arc(pt.x, pt.y, r * 4.2, 0, Math.PI * 2);
           ctx.fill();
         }
       }
+      ctx.restore();
 
       // --- LAYER 3: Live 3D Orbiting Quantum Constellation Network ---
       const projNodes: { sx: number; sy: number; depth: number; hue: StarNode["hue"]; pulse: number }[] = [];
-      const focal = Math.min(width, height) * 0.72;
+      const focal = Math.min(width, height) * 0.74;
 
       for (const n of nodes) {
         n.x += n.vx * dt;
@@ -509,14 +603,13 @@ function ProGridCanvas() {
         const scale = focal / (n.z + 0.35);
         const sx = width * 0.5 + n.x * scale;
         const sy = height * 0.48 + n.y * scale;
-        const depth = Math.max(0.15, Math.min(1, 1 - (n.z - 0.3) / 2.3));
-        const pulse = 0.65 + 0.35 * Math.sin(t * 2.2 + n.phase);
+        const depth = Math.max(0.2, Math.min(1, 1 - (n.z - 0.3) / 2.3));
+        const pulse = 0.7 + 0.3 * Math.sin(t * 2.2 + n.phase);
         projNodes.push({ sx, sy, depth, hue: n.hue, pulse });
       }
 
-      // Dynamic constellation links between nearby nodes
-      const maxLinkDist = 148;
-      ctx.lineWidth = 0.95;
+      const maxLinkDist = 165;
+      ctx.lineWidth = 1.1;
       for (let i = 0; i < projNodes.length; i++) {
         const a = projNodes[i];
         if (a.sx < -60 || a.sx > width + 60 || a.sy < -60 || a.sy > height + 60) continue;
@@ -526,12 +619,13 @@ function ProGridCanvas() {
           const dy = a.sy - b.sy;
           const d = Math.hypot(dx, dy);
           if (d < maxLinkDist) {
-            const strength = (1 - d / maxLinkDist) * Math.min(a.depth, b.depth) * 0.42;
-            ctx.strokeStyle = a.hue === "cyan"
-              ? `rgba(56, 189, 248, ${strength})`
-              : a.hue === "violet"
-                ? `rgba(192, 132, 252, ${strength})`
-                : `rgba(129, 140, 248, ${strength})`;
+            const strength = (1 - d / maxLinkDist) * Math.min(a.depth, b.depth) * 0.58;
+            ctx.strokeStyle =
+              a.hue === "cyan"
+                ? `rgba(56, 189, 248, ${strength})`
+                : a.hue === "violet"
+                  ? `rgba(192, 132, 252, ${strength})`
+                  : `rgba(129, 140, 248, ${strength})`;
             ctx.beginPath();
             ctx.moveTo(a.sx, a.sy);
             ctx.lineTo(b.sx, b.sy);
@@ -540,20 +634,19 @@ function ProGridCanvas() {
         }
       }
 
-      // Render glowing star particles
       for (const p of projNodes) {
         if (p.sx < -20 || p.sx > width + 20 || p.sy < -20 || p.sy > height + 20) continue;
-        const radius = (1.3 + p.depth * 2.2) * p.pulse;
-        const glowR = radius * 3.8;
+        const radius = (1.5 + p.depth * 2.4) * p.pulse;
+        const glowR = radius * 4.2;
         const g = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, glowR);
-        g.addColorStop(0, `rgba(255, 255, 255, ${0.85 * p.depth})`);
+        g.addColorStop(0, `rgba(255, 255, 255, ${0.95 * p.depth})`);
         g.addColorStop(
-          0.35,
+          0.36,
           p.hue === "cyan"
-            ? `rgba(56, 189, 248, ${0.7 * p.depth})`
+            ? `rgba(56, 189, 248, ${0.82 * p.depth})`
             : p.hue === "violet"
-              ? `rgba(192, 132, 252, ${0.7 * p.depth})`
-              : `rgba(129, 140, 248, ${0.7 * p.depth})`,
+              ? `rgba(192, 132, 252, ${0.82 * p.depth})`
+              : `rgba(129, 140, 248, ${0.82 * p.depth})`,
         );
         g.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.fillStyle = g;
@@ -562,12 +655,14 @@ function ProGridCanvas() {
         ctx.fill();
       }
 
-      // --- LAYER 4: Sweeping High-Speed Luminous Energy Comets ---
+      // --- LAYER 4: Sweeping Luminous Energy Comets ---
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
       for (const arc of arcs) {
         arc.x += arc.vx * dt;
         arc.y += arc.vy * dt;
-        if (arc.x - arc.len > width + 100 || arc.y < -100 || arc.y > height + 100) {
-          arc.x = -120;
+        if (arc.x - arc.len > width + 120 || arc.y < -120 || arc.y > height + 120) {
+          arc.x = -140;
           arc.y = 40 + ((arc.y + 193) % Math.max(120, height - 80));
         }
         const norm = Math.hypot(arc.vx, arc.vy) || 1;
@@ -575,15 +670,16 @@ function ProGridCanvas() {
         const ty = arc.y - (arc.vy / norm) * arc.len;
         const grad = ctx.createLinearGradient(tx, ty, arc.x, arc.y);
         grad.addColorStop(0, "rgba(0,0,0,0)");
-        grad.addColorStop(0.7, arc.color);
+        grad.addColorStop(0.65, arc.color);
         grad.addColorStop(1, "#ffffff");
         ctx.strokeStyle = grad;
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 2.0;
         ctx.beginPath();
         ctx.moveTo(tx, ty);
         ctx.lineTo(arc.x, arc.y);
         ctx.stroke();
       }
+      ctx.restore();
 
       frameId = requestAnimationFrame(draw);
     }
@@ -608,11 +704,10 @@ function ProGridCanvas() {
 
 function InstitutionalDeskBackdrop() {
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden bg-[#04060d]">
-      {/* Deep atmospheric indigo/cyan studio lighting */}
-      <div className="absolute inset-0 bg-[radial-gradient(62%_44%_at_78%_20%,rgba(56,189,248,0.16)_0%,rgba(99,102,241,0.08)_46%,transparent_100%),radial-gradient(54%_46%_at_16%_80%,rgba(168,85,247,0.17)_0%,rgba(79,70,229,0.06)_52%,transparent_100%)]" />
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden bg-[#050816]">
+      {/* Rich luminous obsidian-sapphire studio atmosphere (no dark smothering vignette) */}
+      <div className="absolute inset-0 bg-[radial-gradient(66%_46%_at_80%_18%,rgba(56,189,248,0.26)_0%,rgba(99,102,241,0.14)_46%,transparent_100%),radial-gradient(58%_48%_at_18%_78%,rgba(168,85,247,0.26)_0%,rgba(79,70,229,0.12)_52%,transparent_100%),radial-gradient(50%_38%_at_50%_44%,rgba(56,189,248,0.12)_0%,transparent_75%)]" />
       <ProGridCanvas />
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_46%,transparent_54%,rgba(3,5,11,0.62)_100%)]" />
     </div>
   );
 }
@@ -3048,28 +3143,37 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   ).filter((tab) => tab.visible);
 
   return (
-    <article className="relative isolate w-full min-w-0 overflow-hidden rounded-2xl border border-white/[0.10] bg-[#07090d] p-4 font-sans text-[#f1f5f9] shadow-[0_24px_64px_rgba(0,0,0,0.68)] sm:p-6 lg:px-8 lg:py-7">
-      <div className="mx-auto w-full max-w-[1360px] space-y-5 lg:space-y-6">
-        {/* 1. Header & Host Risk Status + Unified Crystal Telemetry Bar */}
+    <article className="relative isolate w-full min-w-0 overflow-hidden rounded-2xl border border-white/[0.14] bg-[#050816] p-4 font-sans text-[#f1f5f9] shadow-[0_24px_64px_rgba(0,0,0,0.68)] sm:p-6 lg:px-8 lg:py-6">
+      <div className="mx-auto w-full max-w-[1360px] space-y-4 lg:space-y-5">
+        {/* 1. Compact Header + Inline Status Pill + Unified Crystal Telemetry Bar */}
         <header className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#c4b5fd]/35 bg-[linear-gradient(150deg,rgba(139,92,246,0.28)_0%,rgba(14,16,34,0.85)_100%)] text-[#ddd6fe]">
-              <Lock className="h-4 w-4" aria-hidden="true" />
-            </span>
-            <h2 className="min-w-0 text-base font-semibold leading-tight tracking-tight text-white sm:text-lg lg:text-xl [overflow-wrap:anywhere]">
-              {tokenSymbol} {t("title")}
-            </h2>
-            <div
-              className={
-                riskTone === "danger"
-                  ? "[&>span]:rounded-md [&>span]:px-2 [&>span]:py-1 [&>span]:text-xs [&>span]:shadow-[0_0_16px_rgba(255,74,85,0.28)]"
-                  : "[&>span]:rounded-md [&>span]:px-2 [&>span]:py-1 [&>span]:text-xs"
-              }
-            >
-              <StatusBadge tone={riskTone}>{riskLabel}</StatusBadge>
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-2.5">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#c4b5fd]/40 bg-[linear-gradient(150deg,rgba(139,92,246,0.34)_0%,rgba(14,16,34,0.75)_100%)] text-[#e9d5ff] shadow-[0_0_18px_rgba(139,92,246,0.28)]">
+                <Lock className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <h2 className="min-w-0 text-base font-semibold leading-tight tracking-tight text-white [text-shadow:0_2px_12px_rgba(3,6,18,0.85)] sm:text-lg lg:text-xl [overflow-wrap:anywhere]">
+                {tokenSymbol} {t("title")}
+              </h2>
+              <div
+                className={
+                  riskTone === "danger"
+                    ? "[&>span]:rounded-md [&>span]:px-2 [&>span]:py-1 [&>span]:text-xs [&>span]:shadow-[0_0_16px_rgba(255,74,85,0.28)]"
+                    : "[&>span]:rounded-md [&>span]:px-2 [&>span]:py-1 [&>span]:text-xs"
+                }
+              >
+                <StatusBadge tone={riskTone}>{riskLabel}</StatusBadge>
+              </div>
+              <StatusBadge tone={effectiveDexEnabled ? "success" : "warning"}>{marketPhaseLabel}</StatusBadge>
+              {active.paused ? <StatusBadge tone="danger">{t("badges.paused")}</StatusBadge> : null}
             </div>
-            <StatusBadge tone={effectiveDexEnabled ? "success" : "warning"}>{marketPhaseLabel}</StatusBadge>
-            {active.paused ? <StatusBadge tone="danger">{t("badges.paused")}</StatusBadge> : null}
+
+            {writesBlockedReason && !sdk.wallet.isWrongNetwork ? (
+              <div className="inline-flex max-w-full items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-950/40 px-3 py-1.5 text-xs font-medium text-amber-200 backdrop-blur-[3px]">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300 shadow-[0_0_8px_#fcd34d]" />
+                <span className="truncate">{writesBlockedReason}</span>
+              </div>
+            ) : null}
           </div>
 
           {riskLevel === null ? (
@@ -3078,25 +3182,23 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             </Alert>
           ) : null}
 
-          {writesBlockedReason ? (
+          {writesBlockedReason && sdk.wallet.isWrongNetwork ? (
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0 flex-1">
                 <Alert tone="warning" className="text-xs leading-5 backdrop-blur-md">
                   {writesBlockedReason}
                 </Alert>
               </div>
-              {sdk.wallet.isWrongNetwork ? (
-                <button
-                  type="button"
-                  disabled={sdk.wallet.isSwitchingChain}
-                  onClick={() =>
-                    void sdk.wallet.switchChain().catch((nextError) => setError(decodeContractError(nextError)))
-                  }
-                  className={quietGlassBtn}
-                >
-                  {t("actions.switchNetwork")}
-                </button>
-              ) : null}
+              <button
+                type="button"
+                disabled={sdk.wallet.isSwitchingChain}
+                onClick={() =>
+                  void sdk.wallet.switchChain().catch((nextError) => setError(decodeContractError(nextError)))
+                }
+                className={quietGlassBtn}
+              >
+                {t("actions.switchNetwork")}
+              </button>
             </div>
           ) : null}
 
@@ -3125,7 +3227,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           ) : null}
 
           {pendingTx ? (
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#818cf8]/40 bg-[#0d1224]/85 px-3.5 py-2.5 text-xs text-[#e2e8f0] backdrop-blur-md">
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#818cf8]/40 bg-[#0d1224]/75 px-3.5 py-2.5 text-xs text-[#e2e8f0] backdrop-blur-md">
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="font-medium leading-5">
                   {pendingTx.status === "confirming"
@@ -3189,8 +3291,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             </Alert>
           ) : null}
 
-          {/* Top KPI Telemetry Cards (Widescreen 4-column crystal cards with 360° orbiting border light) */}
-          <section aria-label={t("title")} className="mt-4 lg:mt-5">
+          {/* Top KPI Telemetry Cards (Widescreen 4-column translucent crystal cards with smooth 360° orbiting border light) */}
+          <section aria-label={t("title")} className="mt-3.5 lg:mt-4">
             <dl
               className={`grid gap-3 ${
                 referralEnabled
@@ -3198,14 +3300,14 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                   : "grid-cols-1 sm:grid-cols-3"
               }`}
             >
-              <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.12] bg-[#0a0e18]/72 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_32px_rgba(0,0,0,0.44)] backdrop-blur-[6px] lg:px-5">
+              <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.15] bg-[#070b18]/50 px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.13),0_12px_32px_rgba(2,5,16,0.5)] backdrop-blur-[3px] lg:px-5">
                 <TopLaserBeam color="#38bdf8" glowColor="rgba(56, 189, 248, 0.55)" delayMs={0} durationMs={22000} />
-                <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#d4d6f0]">
+                <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#dce2f7]">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#67e8f9] shadow-[0_0_8px_#67e8f9]" />
                   <span className="truncate">{t("kpi.premiumPool")}</span>
                 </dt>
                 <dd
-                  className="mt-2.5 flex min-w-0 flex-nowrap items-baseline gap-1.5 tabular-nums"
+                  className="mt-2 flex min-w-0 flex-nowrap items-baseline gap-1.5 tabular-nums"
                   title={`${formatAmount(active.floorBudget, active.quoteDecimals, 4)} ${active.quoteSymbol}`}
                 >
                   <span className="min-w-0 truncate whitespace-nowrap text-lg font-semibold leading-none tracking-tight text-white sm:text-xl xl:text-2xl">
@@ -3215,14 +3317,14 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 </dd>
               </div>
 
-              <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.12] bg-[#0a0e18]/72 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_32px_rgba(0,0,0,0.44)] backdrop-blur-[6px] lg:px-5">
-                <TopLaserBeam color="#a78bfa" glowColor="rgba(167, 139, 250, 0.55)" delayMs={-5000} durationMs={22000} />
-                <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#d4d6f0]">
+              <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.15] bg-[#070b18]/50 px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.13),0_12px_32px_rgba(2,5,16,0.5)] backdrop-blur-[3px] lg:px-5">
+                <TopLaserBeam color="#a78bfa" glowColor="rgba(167, 139, 250, 0.55)" delayMs={-5500} durationMs={22000} />
+                <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#dce2f7]">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#a78bfa] shadow-[0_0_8px_#a78bfa]" />
                   <span className="truncate">{t("kpi.globalLocked")}</span>
                 </dt>
                 <dd
-                  className="mt-2.5 flex min-w-0 flex-nowrap items-baseline gap-1.5 tabular-nums"
+                  className="mt-2 flex min-w-0 flex-nowrap items-baseline gap-1.5 tabular-nums"
                   title={`${formatAmount(active.globalWeight / BPS_DENOM, tokenDecimals, 0)} ${tokenDisplayUnit}`}
                 >
                   <span className="min-w-0 truncate whitespace-nowrap text-lg font-semibold leading-none tracking-tight text-white sm:text-xl xl:text-2xl">
@@ -3232,14 +3334,14 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 </dd>
               </div>
 
-              <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.12] bg-[#0a0e18]/72 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_32px_rgba(0,0,0,0.44)] backdrop-blur-[6px] lg:px-5">
-                <TopLaserBeam color="#818cf8" glowColor="rgba(129, 140, 248, 0.55)" delayMs={-10000} durationMs={22000} />
-                <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#d4d6f0]">
+              <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.15] bg-[#070b18]/50 px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.13),0_12px_32px_rgba(2,5,16,0.5)] backdrop-blur-[3px] lg:px-5">
+                <TopLaserBeam color="#818cf8" glowColor="rgba(129, 140, 248, 0.55)" delayMs={-11000} durationMs={22000} />
+                <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#dce2f7]">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#818cf8] shadow-[0_0_8px_#818cf8]" />
                   <span className="truncate">{t("kpi.totalDividend")}</span>
                 </dt>
                 <dd
-                  className="mt-2.5 flex min-w-0 flex-nowrap items-baseline gap-1.5 tabular-nums"
+                  className="mt-2 flex min-w-0 flex-nowrap items-baseline gap-1.5 tabular-nums"
                   title={`${formatAmount(active.totalDividendAllocated, active.quoteDecimals, 4)} ${active.quoteSymbol}`}
                 >
                   <span className="min-w-0 truncate whitespace-nowrap text-lg font-semibold leading-none tracking-tight text-white sm:text-xl xl:text-2xl">
@@ -3250,14 +3352,14 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
               </div>
 
               {referralEnabled ? (
-                <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.12] bg-[#0a0e18]/72 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_32px_rgba(0,0,0,0.44)] backdrop-blur-[6px] lg:px-5">
-                  <TopLaserBeam color="#e879f9" glowColor="rgba(232, 121, 249, 0.55)" delayMs={-15000} durationMs={22000} />
-                  <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#d4d6f0]">
+                <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.15] bg-[#070b18]/50 px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.13),0_12px_32px_rgba(2,5,16,0.5)] backdrop-blur-[3px] lg:px-5">
+                  <TopLaserBeam color="#e879f9" glowColor="rgba(232, 121, 249, 0.55)" delayMs={-16500} durationMs={22000} />
+                  <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#dce2f7]">
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#e879f9] shadow-[0_0_8px_#e879f9]" />
                     <span className="truncate">{t("kpi.totalReferralPaid")}</span>
                   </dt>
                   <dd
-                    className="mt-2.5 flex min-w-0 flex-nowrap items-baseline gap-1.5 tabular-nums"
+                    className="mt-2 flex min-w-0 flex-nowrap items-baseline gap-1.5 tabular-nums"
                     title={`${formatAmount(active.totalReferralPaid, tokenDecimals, 0)} ${tokenDisplayUnit}`}
                   >
                     <span className="min-w-0 truncate whitespace-nowrap text-lg font-semibold leading-none tracking-tight text-white sm:text-xl xl:text-2xl">
@@ -3271,58 +3373,59 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           </section>
         </header>
 
-        {/* 2. Pool Allocation & Running Status (Widescreen 4-column row above Action Workbench) */}
-        <section aria-label={t("pools.title")} className="min-w-0 space-y-3">
-          <h3 className={sectionTitle}>{t("pools.title")}</h3>
+        {/* 2. Pool Allocation & Running Status (Compact 4-column bar with integrated Buyback Countdown) */}
+        <section aria-label={t("pools.title")} className="min-w-0 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <h3 className={sectionTitle}>{t("pools.title")}</h3>
+            {buybackEnabled ? (
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-white/[0.14] bg-[#070b18]/52 px-3 py-1.5 text-xs backdrop-blur-[3px]">
+                <span className="whitespace-nowrap text-[#b6bdd9]">
+                  {t("pools.buybackInterval")}{" "}
+                  <strong className="font-semibold tabular-nums text-white">
+                    {t("labels.seconds", undefined, { sec: active.config.buyIntervalSeconds })}
+                  </strong>
+                </span>
+                <span className="hidden h-3 w-px bg-white/[0.14] sm:inline-block" aria-hidden="true" />
+                <span className="whitespace-nowrap text-[#b6bdd9]">
+                  {t("pools.nextBuyback")}{" "}
+                  <strong className="font-semibold tracking-wider tabular-nums text-[#7dd3fc]">
+                    {formatCountdown(buybackCountdownSec)}
+                  </strong>
+                </span>
+                <div className={`hidden h-1.5 w-24 sm:block ${barTrack}`} aria-hidden="true">
+                  <div className={iridescentBarFill} style={{ width: `${Math.max(4, buybackProgressPct)}%` }} />
+                </div>
+              </div>
+            ) : null}
+          </div>
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {poolItems.map((pool) => (
-              <div key={pool.key} className={`${glassPanel} flex flex-col justify-between px-4 py-3.5`}>
+              <div key={pool.key} className={`${glassPanel} flex flex-col justify-between px-4 py-3`}>
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="min-w-0 truncate text-xs font-medium text-[#e4e5f7]">{pool.label}</span>
+                  <span className="min-w-0 truncate text-xs font-medium text-[#e4e7fa]">{pool.label}</span>
                   <span className={`shrink-0 text-xs font-semibold tabular-nums ${pool.accentText}`}>{pool.ratioText}</span>
                 </div>
-                <div className={`mt-2.5 h-1.5 ${barTrack}`} aria-hidden="true">
+                <div className={`mt-2 h-1.5 ${barTrack}`} aria-hidden="true">
                   {pool.enabled && pool.ratioPct > 0 ? (
                     <div className={pool.fillClass} style={{ width: `${Math.min(100, pool.ratioPct)}%` }} />
                   ) : null}
                 </div>
                 <p
-                  className="mt-2.5 flex min-w-0 flex-nowrap items-baseline justify-between gap-2 tabular-nums"
+                  className="mt-2 flex min-w-0 flex-nowrap items-baseline justify-between gap-2 tabular-nums"
                   title={pool.unit ? `${pool.fullValueText} ${pool.unit}` : pool.fullValueText}
                 >
-                  <span className="min-w-0 truncate text-[11px] font-medium text-[#a3a6c4]">{pool.metricLabel}</span>
+                  <span className="min-w-0 truncate text-[11px] font-medium text-[#a9b1cf]">{pool.metricLabel}</span>
                   <span className="flex shrink-0 flex-nowrap items-baseline gap-1 whitespace-nowrap">
-                    <span className="text-base font-semibold leading-tight tracking-tight text-white sm:text-lg">
+                    <span className="text-base font-semibold leading-tight tracking-tight text-white">
                       {pool.valueText}
                     </span>
-                    {pool.unit ? <span className="shrink-0 text-[11px] font-medium text-[#c4c6e3]">{pool.unit}</span> : null}
+                    {pool.unit ? <span className="shrink-0 text-[11px] font-medium text-[#cbd2eb]">{pool.unit}</span> : null}
                   </span>
                 </p>
               </div>
             ))}
           </div>
-
-          {buybackEnabled ? (
-            <div className={`${glassPanel} space-y-2.5 px-4 py-3.5 text-xs`}>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <div className="text-[#a3a6c4]">{t("pools.buybackInterval")}</div>
-                  <div className="mt-1 text-sm font-semibold tabular-nums text-white">
-                    {t("labels.seconds", undefined, { sec: active.config.buyIntervalSeconds })}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className="text-[#a3a6c4]">{t("pools.nextBuyback")}</div>
-                  <div className="mt-1 text-sm font-semibold tracking-wider tabular-nums text-[#7dd3fc]">
-                    {formatCountdown(buybackCountdownSec)}
-                  </div>
-                </div>
-              </div>
-              <div className={`h-2 ${barTrack}`}>
-                <div className={iridescentBarFill} style={{ width: `${Math.max(4, buybackProgressPct)}%` }} />
-              </div>
-            </div>
-          ) : null}
         </section>
 
         {/* 3. Independent Dual Action Workbench: LEFT = Stake & Lock | RIGHT = Premium Pool Sell */}
@@ -3330,31 +3433,31 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           {/* LEFT: Stake & Lock (Luminous Violet-Indigo Crystal) */}
           <div className={`${stakeCard} flex flex-col justify-between p-4 sm:p-5`}>
             <TopLaserBeam color="#818cf8" glowColor="rgba(129, 140, 248, 0.55)" delayMs={0} durationMs={28000} />
-            <div className="space-y-3.5">
+            <div className="space-y-3">
               <div className="flex flex-nowrap items-center justify-between gap-2">
-                <h3 className="flex min-w-0 items-center gap-2 text-[1rem] font-semibold tracking-tight text-white">
-                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[#c4b5fd]/35 bg-[#8b5cf6]/20 text-[#ddd6fe]">
+                <h3 className="flex min-w-0 items-center gap-2 text-[0.92rem] font-semibold tracking-tight text-white sm:text-[1rem]">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[#c4b5fd]/40 bg-[#8b5cf6]/24 text-[#e9d5ff]">
                     <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
                   </span>
                   <span className="truncate">{t("stake.title", undefined, { days: active.config.lockDays })}</span>
                 </h3>
-                <span className="shrink-0 whitespace-nowrap rounded-lg border border-[#c4b5fd]/25 bg-[#8b5cf6]/15 px-2.5 py-0.5 text-xs font-medium tabular-nums text-[#e9d5ff]">
+                <span className="shrink-0 whitespace-nowrap rounded-lg border border-[#c4b5fd]/30 bg-[#8b5cf6]/18 px-2 py-0.5 text-[11px] font-medium tabular-nums text-[#ede9fe] sm:px-2.5 sm:text-xs">
                   {t("badges.slotsUsed", undefined, { used: active.activeTicketCount })}
                 </span>
               </div>
 
               <div
-                className={`${glassSubtle} flex flex-nowrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs`}
+                className={`${glassSubtle} flex flex-nowrap items-center justify-between gap-2 px-3.5 py-2 text-xs`}
                 title={`${formatAmount(active.userTokenBalance, tokenDecimals, 2)} ${tokenDisplayUnit}`}
               >
-                <span className="min-w-0 truncate whitespace-nowrap text-[#b8bad9]">{t("stake.walletBalance")}</span>
+                <span className="min-w-0 truncate whitespace-nowrap text-[#c4cbe6]">{t("stake.walletBalance")}</span>
                 <span className="shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums text-white">
                   {formatCompactAmount(active.userTokenBalance, tokenDecimals, 2)} {tokenDisplayUnit}
                 </span>
               </div>
 
               <div className="space-y-2">
-                <div className="flex min-h-12 items-center gap-2 rounded-xl border border-white/[0.16] bg-[#060713]/75 px-3.5 focus-within:border-[#a78bfa]/75">
+                <div className="flex min-h-11 items-center gap-2 rounded-xl border border-white/[0.18] bg-[#050814]/65 px-3.5 focus-within:border-[#a78bfa]/80">
                   <input
                     type="text"
                     inputMode="decimal"
@@ -3362,9 +3465,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                     value={stakeInput}
                     onChange={(e) => setStakeInput(e.currentTarget.value)}
                     placeholder={t("stake.placeholder")}
-                    className="min-h-11 min-w-0 flex-1 bg-transparent text-base font-semibold tabular-nums text-white outline-none placeholder:text-[#7e81a3]"
+                    className="min-h-10 min-w-0 flex-1 bg-transparent text-base font-semibold tabular-nums text-white outline-none placeholder:text-[#868fb0]"
                   />
-                  <span className="shrink-0 border-l border-white/[0.14] pl-2.5 text-xs font-semibold text-[#c4b5fd]">
+                  <span className="shrink-0 border-l border-white/[0.16] pl-2.5 text-xs font-semibold text-[#c4b5fd]">
                     {tokenSymbol}
                   </span>
                 </div>
@@ -3376,7 +3479,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                   ))}
                 </div>
                 {active.config.minStakePrincipal > 0n ? (
-                  <p className="text-xs text-[#a5a7c8]">
+                  <p className="text-[11px] text-[#aeb6d4]">
                     {t("stake.minStakeHint", undefined, {
                       min: formatAmount(active.config.minStakePrincipal, tokenDecimals, 0),
                       symbol: tokenDisplayUnit,
@@ -3386,9 +3489,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
               </div>
 
               {referralEnabled && !userIsRootInviter ? (
-                <div className={`${glassSubtle} space-y-1.5 px-3.5 py-2.5 text-xs`}>
+                <div className={`${glassSubtle} space-y-1.5 px-3.5 py-2 text-xs`}>
                   {active.userBindingFinalized ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[#e0e1f8]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[#e0e4fa]">
                       <span>{t("stake.inviterBoundHint")}</span>
                       {active.userInviter.toLowerCase() !== ZERO_ADDRESS.toLowerCase() ? (
                         <AddressLink address={active.userInviter} explorerBaseUrl={context.explorerBaseUrl} />
@@ -3398,14 +3501,14 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                     </div>
                   ) : (
                     <>
-                      <label className="block text-[#b8bad9]">{t("stake.inviterLabel")}</label>
+                      <label className="block text-[11px] text-[#c4cbe6]">{t("stake.inviterLabel")}</label>
                       <input
                         type="text"
                         autoComplete="off"
                         value={inviterInput}
                         onChange={(e) => setInviterInput(e.currentTarget.value)}
                         placeholder={t("stake.inviterPlaceholder")}
-                        className="min-h-9 w-full rounded-lg border border-white/[0.14] bg-[#050610]/80 px-3 font-mono text-xs text-white outline-none placeholder:text-[#7a7da0] focus:border-[#a78bfa]/65"
+                        className="min-h-9 w-full rounded-lg border border-white/[0.16] bg-[#040712]/70 px-3 font-mono text-xs text-white outline-none placeholder:text-[#828bad] focus:border-[#a78bfa]/70"
                       />
                       {inviterCheck.checking ? (
                         <p className="text-[11px] text-[#94a3b8]">{t("stake.inviterChecking")}</p>
@@ -3427,35 +3530,39 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 </div>
               ) : null}
 
-              <div className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2">
-                <div
-                  className={`${glassSubtle} min-w-0 px-3 py-2.5`}
-                  title={t("stake.dailyReleaseVal", undefined, {
-                    amount: formatAmount(dailyReleaseEstimate, tokenDecimals, 0),
-                    symbol: tokenDisplayUnit,
-                  })}
-                >
-                  <div className="truncate text-[#a5a7c8]">{t("stake.dailyRelease")}</div>
-                  <div className="mt-1 truncate whitespace-nowrap text-sm font-semibold tabular-nums text-white">
-                    {t("stake.dailyReleaseVal", undefined, {
-                      amount: formatCompactAmount(dailyReleaseEstimate, tokenDecimals, 0),
+              {/* Unified Compact Stake Telemetry Strip */}
+              <div className={`${glassSubtle} overflow-hidden text-xs`}>
+                <div className="grid grid-cols-1 divide-y divide-white/[0.08] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                  <div
+                    className="min-w-0 px-3 py-2.5"
+                    title={t("stake.dailyReleaseVal", undefined, {
+                      amount: formatAmount(dailyReleaseEstimate, tokenDecimals, 0),
                       symbol: tokenDisplayUnit,
                     })}
+                  >
+                    <div className="truncate text-[11px] text-[#aeb6d4]">{t("stake.dailyRelease")}</div>
+                    <div className="mt-1 truncate whitespace-nowrap text-xs font-semibold tabular-nums text-white sm:text-[13px]">
+                      {t("stake.dailyReleaseVal", undefined, {
+                        amount: formatCompactAmount(dailyReleaseEstimate, tokenDecimals, 0),
+                        symbol: tokenDisplayUnit,
+                      })}
+                    </div>
+                  </div>
+                  <div className="min-w-0 px-3 py-2.5">
+                    <div className="truncate text-[11px] text-[#aeb6d4]">{t("stake.firstRelease")}</div>
+                    <div className="mt-1 truncate whitespace-nowrap text-xs font-semibold tabular-nums text-white sm:text-[13px]">
+                      {t("stake.firstReleaseVal")}
+                    </div>
+                  </div>
+                  <div className="min-w-0 px-3 py-2.5">
+                    <div className="truncate text-[11px] text-[#aeb6d4]">{t("stake.weightLabel")}</div>
+                    <div className="mt-1 truncate whitespace-nowrap text-xs font-semibold text-[#ddd6fe] sm:text-[13px]">
+                      {t("stake.weightVal")}
+                    </div>
                   </div>
                 </div>
-                <div className={`${glassSubtle} min-w-0 px-3 py-2.5`}>
-                  <div className="truncate text-[#a5a7c8]">{t("stake.firstRelease")}</div>
-                  <div className="mt-1 truncate whitespace-nowrap text-sm font-semibold tabular-nums text-white">{t("stake.firstReleaseVal")}</div>
-                </div>
-              </div>
-
-              <div className={`${glassSubtle} space-y-1.5 px-3.5 py-2.5 text-xs text-[#c2c4e2]`}>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="shrink-0 whitespace-nowrap">{t("stake.weightLabel")}</span>
-                  <strong className="text-right font-semibold text-[#ddd6fe]">{t("stake.weightVal")}</strong>
-                </div>
                 {active.lockerCreationFee > 0n ? (
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center justify-between gap-3 border-t border-white/[0.08] px-3 py-2 text-[11px] text-[#c4cbe6]">
                     <span className="shrink-0 whitespace-nowrap">{t("stake.lockerFeeLabel")}</span>
                     <strong className="whitespace-nowrap font-semibold tabular-nums text-white">
                       {formatAmount(active.lockerCreationFee, 18, 4)} BNB
@@ -3465,43 +3572,45 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
               </div>
             </div>
 
-            {stakeBlockError ? (
-              <p className="mt-3 text-xs text-amber-300">{stakeBlockError}</p>
-            ) : null}
+            <div className="mt-3.5">
+              {stakeBlockError ? (
+                <p className="mb-2.5 text-xs text-amber-300">{stakeBlockError}</p>
+              ) : null}
 
-            <button
-              type="button"
-              disabled={stakeDisabled}
-              onClick={() => void handleStake()}
-              className={`${violetActionBtn} mt-4 w-full`}
-            >
-              {busyAction === "stake" ? (
-                <>
-                  <RefreshCw className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-                  {getBusyButtonLabel("stake")}
-                </>
-              ) : (
-                <>
-                  {stakeNeedsApproval ? t("stake.approve") : t("stake.submit")}
-                  <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-                </>
-              )}
-            </button>
-            {renderActionFeedback("stake")}
+              <button
+                type="button"
+                disabled={stakeDisabled}
+                onClick={() => void handleStake()}
+                className={`${violetActionBtn} w-full`}
+              >
+                {busyAction === "stake" ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                    {getBusyButtonLabel("stake")}
+                  </>
+                ) : (
+                  <>
+                    {stakeNeedsApproval ? t("stake.approve") : t("stake.submit")}
+                    <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+              {renderActionFeedback("stake")}
+            </div>
           </div>
 
           {/* RIGHT: Premium Pool Sell & Burn (Crystalline Ice-Cyan & Pearl Chrome) */}
           <div className={`${redeemCard} flex flex-col justify-between p-4 sm:p-5`}>
-            <TopLaserBeam color="#38bdf8" glowColor="rgba(56, 189, 248, 0.55)" delayMs={-10000} durationMs={28000} />
-            <div className="space-y-3.5">
+            <TopLaserBeam color="#38bdf8" glowColor="rgba(56, 189, 248, 0.55)" delayMs={-11000} durationMs={28000} />
+            <div className="space-y-3">
               <div className="flex flex-nowrap items-center justify-between gap-2">
-                <h3 className="flex min-w-0 items-center gap-2 text-[1rem] font-semibold tracking-tight text-white">
-                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[#7dd3fc]/35 bg-[#38bdf8]/15 text-[#bae6fd]">
+                <h3 className="flex min-w-0 items-center gap-2 text-[0.92rem] font-semibold tracking-tight text-white sm:text-[1rem]">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[#7dd3fc]/40 bg-[#38bdf8]/18 text-[#bae6fd]">
                     <Flame className="h-3.5 w-3.5" aria-hidden="true" />
                   </span>
                   <span className="truncate">{t("redeem.title", undefined, { pct: premiumPct })}</span>
                 </h3>
-                <span className="shrink-0 whitespace-nowrap rounded-lg border border-[#7dd3fc]/25 bg-[#38bdf8]/12 px-2.5 py-0.5 text-xs font-medium tabular-nums text-[#cffafe]">
+                <span className="shrink-0 whitespace-nowrap rounded-lg border border-[#7dd3fc]/30 bg-[#38bdf8]/16 px-2 py-0.5 text-[11px] font-medium tabular-nums text-[#cffafe] sm:px-2.5 sm:text-xs">
                   {cooldownRemainingSec > 0
                     ? t("badges.cooldownWaiting", undefined, { time: formatCountdown(cooldownRemainingSec) })
                     : t("badges.cooldownReady")}
@@ -3509,17 +3618,17 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
               </div>
 
               <div
-                className={`${glassSubtle} flex flex-nowrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs`}
+                className={`${glassSubtle} flex flex-nowrap items-center justify-between gap-2 px-3.5 py-2 text-xs`}
                 title={`${formatAmount(active.userQuotaAvailable, tokenDecimals, 2)} ${tokenDisplayUnit}`}
               >
-                <span className="min-w-0 truncate whitespace-nowrap text-[#b8bad9]">{t("redeem.availableQuota")}</span>
+                <span className="min-w-0 truncate whitespace-nowrap text-[#c4cbe6]">{t("redeem.availableQuota")}</span>
                 <span className="shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums text-white">
                   {formatCompactAmount(active.userQuotaAvailable, tokenDecimals, 2)} {tokenDisplayUnit}
                 </span>
               </div>
 
               <div className="space-y-2">
-                <div className="flex min-h-12 items-center gap-2 rounded-xl border border-white/[0.16] bg-[#060713]/75 px-3.5 focus-within:border-[#67e8f9]/75">
+                <div className="flex min-h-11 items-center gap-2 rounded-xl border border-white/[0.18] bg-[#050814]/65 px-3.5 focus-within:border-[#67e8f9]/80">
                   <input
                     type="text"
                     inputMode="decimal"
@@ -3527,9 +3636,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                     value={redeemInput}
                     onChange={(e) => setRedeemInput(e.currentTarget.value)}
                     placeholder={t("redeem.placeholder")}
-                    className="min-h-11 min-w-0 flex-1 bg-transparent text-base font-semibold tabular-nums text-white outline-none placeholder:text-[#7e81a3]"
+                    className="min-h-10 min-w-0 flex-1 bg-transparent text-base font-semibold tabular-nums text-white outline-none placeholder:text-[#868fb0]"
                   />
-                  <span className="shrink-0 border-l border-white/[0.14] pl-2.5 text-xs font-semibold text-[#7dd3fc]">
+                  <span className="shrink-0 border-l border-white/[0.16] pl-2.5 text-xs font-semibold text-[#7dd3fc]">
                     {tokenSymbol}
                   </span>
                 </div>
@@ -3542,7 +3651,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 </div>
               </div>
 
-              <label className={`${glassSubtle} flex cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-xs text-[#e5e6fa]`}>
+              <label className={`${glassSubtle} flex cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-xs text-[#e5e9fa]`}>
                 <span className="flex min-w-0 items-center gap-2">
                   <input
                     type="checkbox"
@@ -3568,58 +3677,60 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
               {/* Clean Estimate Box: only approximate payout */}
               <div
-                className={`${glassSubtle} px-3.5 py-3 text-xs`}
+                className="min-w-0 rounded-xl border border-[#38bdf8]/[0.24] bg-[linear-gradient(135deg,rgba(14,165,233,0.12)_0%,rgba(6,11,26,0.52)_100%)] px-4 py-3.5"
                 title={`≈ ${formatAmount(estimatedRedeemQuote, active.quoteDecimals, 4)} ${active.quoteSymbol}`}
               >
                 <div className="flex flex-nowrap items-center justify-between gap-2">
-                  <span className="shrink-0 whitespace-nowrap text-[#b8bad9]">{t("redeem.estimateLabel")}</span>
-                  <span className="min-w-0 truncate whitespace-nowrap text-right text-base font-semibold tabular-nums text-[#e0f2fe]">
+                  <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[#c4d4ec]">{t("redeem.estimateLabel")}</span>
+                  <span className="min-w-0 truncate whitespace-nowrap text-right text-lg font-semibold tabular-nums text-[#e0f2fe] sm:text-xl">
                     ≈ {formatCompactAmount(estimatedRedeemQuote, active.quoteDecimals, 4)} {active.quoteSymbol}
                   </span>
                 </div>
               </div>
             </div>
 
-            {!usingPreviewData && hasRealSnapshot && active.isPremiumEnabled && !dexAvailable ? (
-              <p className="mt-3 text-xs text-amber-300">{t("redeem.fsiLagNotice")}</p>
-            ) : redeemBlockError ? (
-              <p className="mt-3 text-xs text-amber-300">{redeemBlockError}</p>
-            ) : null}
+            <div className="mt-3.5">
+              {!usingPreviewData && hasRealSnapshot && active.isPremiumEnabled && !dexAvailable ? (
+                <p className="mb-2.5 text-xs text-amber-300">{t("redeem.fsiLagNotice")}</p>
+              ) : redeemBlockError ? (
+                <p className="mb-2.5 text-xs text-amber-300">{redeemBlockError}</p>
+              ) : null}
 
-            <button
-              type="button"
-              disabled={redeemDisabled}
-              onClick={() => void handleRedeem()}
-              className={`${pearlActionBtn} mt-4 w-full`}
-            >
-              {busyAction === "redeem" ? (
-                <>
-                  <RefreshCw className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-                  {getBusyButtonLabel("redeem")}
-                </>
-              ) : (
-                <>
-                  {!effectiveDexEnabled
-                    ? t("redeem.disabledCurve")
-                    : redeemNeedsApproval
-                      ? t("redeem.approve")
-                      : t("redeem.submit")}
-                  <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-                </>
-              )}
-            </button>
-            {renderActionFeedback("redeem")}
+              <button
+                type="button"
+                disabled={redeemDisabled}
+                onClick={() => void handleRedeem()}
+                className={`${pearlActionBtn} w-full`}
+              >
+                {busyAction === "redeem" ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                    {getBusyButtonLabel("redeem")}
+                  </>
+                ) : (
+                  <>
+                    {!effectiveDexEnabled
+                      ? t("redeem.disabledCurve")
+                      : redeemNeedsApproval
+                        ? t("redeem.approve")
+                        : t("redeem.submit")}
+                    <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+              {renderActionFeedback("redeem")}
+            </div>
           </div>
         </section>
 
-        {/* 4. Bottom Dual Panels: LEFT = My Lock-up Tickets | RIGHT = Dividends & Referral */}
-        <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[1.08fr_0.92fr] lg:gap-5">
+        {/* 4. Bottom Dual Panels: LEFT = My Lock-up Tickets | RIGHT = Dividends & Referral (items-start prevents hollow void) */}
+        <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[1.08fr_0.92fr] lg:items-start lg:gap-5">
           {/* LEFT: My Lock-up Tickets */}
           <div className={`${glassPanel} space-y-3.5 p-4 sm:p-5`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
                 <h3 className={`${sectionTitle} whitespace-nowrap`}>{t("tickets.title")}</h3>
-                <span className="shrink-0 whitespace-nowrap rounded-lg border border-white/[0.14] bg-white/[0.06] px-2 py-0.5 text-xs tabular-nums text-[#dfdff7]">
+                <span className="shrink-0 whitespace-nowrap rounded-lg border border-white/[0.15] bg-white/[0.07] px-2 py-0.5 text-xs tabular-nums text-[#e5e7fa]">
                   {t("badges.unsettledCount", undefined, { used: active.activeTicketCount })}
                 </span>
               </div>
@@ -3651,7 +3762,12 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             {renderActionFeedback("claimPrincipal")}
 
             {active.pagedTickets.length === 0 ? (
-              <p className={`${glassSubtle} px-4 py-4 text-xs text-[#a5a7c8]`}>{t("states.noTickets")}</p>
+              <div className={`${glassSubtle} flex flex-col items-center justify-center gap-2 px-4 py-8 text-center`}>
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.12] bg-white/[0.05] text-[#a5b4fc]">
+                  <Lock className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <p className="max-w-sm text-xs leading-relaxed text-[#b4bcd8]">{t("states.noTickets")}</p>
+              </div>
             ) : (
               <div className="space-y-2.5">
                 {active.pagedTickets.map((ticket) => {

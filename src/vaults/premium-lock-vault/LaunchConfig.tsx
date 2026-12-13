@@ -112,24 +112,44 @@ function TopLaserBeam({
     return () => observer.disconnect();
   }, []);
 
+  const inset = 1;
+  const rectW = Math.max(0, size.w - inset * 2);
+  const rectH = Math.max(0, size.h - inset * 2);
+  const rx = Math.max(0, Math.min(radius - inset, Math.floor(Math.min(rectW, rectH) / 2)));
+  const perim =
+    rectW > 2 && rectH > 2
+      ? 2 * (rectW - 2 * rx + (rectH - 2 * rx)) + 2 * Math.PI * rx
+      : 0;
+  const trailLen = Math.max(48, Math.min(220, perim * 0.2));
+  const coreLen = Math.max(24, Math.min(110, perim * 0.1));
+  const headLen = Math.max(8, Math.min(26, perim * 0.025));
+
   useEffect(() => {
-    if (size.w <= 4 || size.h <= 4) return;
+    if (perim <= 20) return;
     const opts: KeyframeAnimationOptions = {
       duration: durationMs,
       delay: delayMs,
       iterations: Infinity,
       easing: "linear",
     };
+    const coreLeadShift = trailLen - coreLen;
+    const headLeadShift = trailLen - headLen;
     const trailAnim = trailRef.current?.animate(
-      [{ strokeDashoffset: 0 }, { strokeDashoffset: -100 }],
+      [{ strokeDashoffset: "0px" }, { strokeDashoffset: `${-perim}px` }],
       opts,
     );
     const coreAnim = coreRef.current?.animate(
-      [{ strokeDashoffset: -10 }, { strokeDashoffset: -110 }],
+      [
+        { strokeDashoffset: `${-coreLeadShift}px` },
+        { strokeDashoffset: `${-(coreLeadShift + perim)}px` },
+      ],
       opts,
     );
     const headAnim = headRef.current?.animate(
-      [{ strokeDashoffset: -20.5 }, { strokeDashoffset: -120.5 }],
+      [
+        { strokeDashoffset: `${-headLeadShift}px` },
+        { strokeDashoffset: `${-(headLeadShift + perim)}px` },
+      ],
       opts,
     );
     return () => {
@@ -137,14 +157,11 @@ function TopLaserBeam({
       coreAnim?.cancel();
       headAnim?.cancel();
     };
-  }, [delayMs, durationMs, size.h, size.w]);
-
-  const inset = 1;
-  const rx = Math.max(0, Math.min(radius - inset, Math.floor(Math.min(size.w, size.h) / 2) - inset));
+  }, [coreLen, delayMs, durationMs, headLen, perim, trailLen]);
 
   return (
     <div ref={hostRef} aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-[inherit]">
-      {size.w > 4 && size.h > 4 ? (
+      {perim > 20 ? (
         <svg
           width={size.w}
           height={size.h}
@@ -155,60 +172,57 @@ function TopLaserBeam({
           <rect
             x={inset}
             y={inset}
-            width={size.w - inset * 2}
-            height={size.h - inset * 2}
+            width={rectW}
+            height={rectH}
             rx={rx}
             ry={rx}
             stroke={color}
-            strokeOpacity={0.18}
+            strokeOpacity={0.22}
             strokeWidth={1}
           />
           <rect
             ref={trailRef}
             x={inset}
             y={inset}
-            width={size.w - inset * 2}
-            height={size.h - inset * 2}
+            width={rectW}
+            height={rectH}
             rx={rx}
             ry={rx}
-            pathLength={100}
             stroke={color}
-            strokeOpacity={0.55}
-            strokeWidth={3.5}
+            strokeOpacity={0.48}
+            strokeWidth={2.6}
             strokeLinecap="round"
-            strokeDasharray="24 76"
+            strokeDasharray={`${trailLen.toFixed(1)} ${Math.max(1, perim - trailLen).toFixed(1)}`}
             style={{ filter: `drop-shadow(0 0 6px ${glowColor})` }}
           />
           <rect
             ref={coreRef}
             x={inset}
             y={inset}
-            width={size.w - inset * 2}
-            height={size.h - inset * 2}
+            width={rectW}
+            height={rectH}
             rx={rx}
             ry={rx}
-            pathLength={100}
             stroke={color}
-            strokeOpacity={0.95}
-            strokeWidth={1.8}
+            strokeOpacity={0.92}
+            strokeWidth={1.6}
             strokeLinecap="round"
-            strokeDasharray="14 86"
+            strokeDasharray={`${coreLen.toFixed(1)} ${Math.max(1, perim - coreLen).toFixed(1)}`}
             style={{ filter: `drop-shadow(0 0 4px ${color})` }}
           />
           <rect
             ref={headRef}
             x={inset}
             y={inset}
-            width={size.w - inset * 2}
-            height={size.h - inset * 2}
+            width={rectW}
+            height={rectH}
             rx={rx}
             ry={rx}
-            pathLength={100}
             stroke="#ffffff"
-            strokeOpacity={0.95}
-            strokeWidth={1.6}
+            strokeOpacity={0.92}
+            strokeWidth={1.5}
             strokeLinecap="round"
-            strokeDasharray="3.5 96.5"
+            strokeDasharray={`${headLen.toFixed(1)} ${Math.max(1, perim - headLen).toFixed(1)}`}
             style={{ filter: `drop-shadow(0 0 5px ${color})` }}
           />
         </svg>

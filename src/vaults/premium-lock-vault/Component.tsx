@@ -122,7 +122,7 @@ function TopLaserBeam({
   color,
   glowColor,
   delayMs = 0,
-  durationMs = 5200,
+  durationMs = 11000,
   radius = 12,
 }: {
   color: string;
@@ -3088,7 +3088,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
               }`}
             >
               <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.12] bg-[#0a0e18]/72 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_32px_rgba(0,0,0,0.44)] backdrop-blur-[6px] lg:px-5">
-                <TopLaserBeam color="#38bdf8" glowColor="rgba(56, 189, 248, 0.55)" delayMs={0} durationMs={4600} />
+                <TopLaserBeam color="#38bdf8" glowColor="rgba(56, 189, 248, 0.55)" delayMs={0} durationMs={10500} />
                 <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#d4d6f0]">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#67e8f9] shadow-[0_0_8px_#67e8f9]" />
                   <span className="truncate">{t("kpi.premiumPool")}</span>
@@ -3105,7 +3105,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
               </div>
 
               <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.12] bg-[#0a0e18]/72 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_32px_rgba(0,0,0,0.44)] backdrop-blur-[6px] lg:px-5">
-                <TopLaserBeam color="#a78bfa" glowColor="rgba(167, 139, 250, 0.55)" delayMs={900} durationMs={4600} />
+                <TopLaserBeam color="#a78bfa" glowColor="rgba(167, 139, 250, 0.55)" delayMs={2200} durationMs={10500} />
                 <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#d4d6f0]">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#a78bfa] shadow-[0_0_8px_#a78bfa]" />
                   <span className="truncate">{t("kpi.globalLocked")}</span>
@@ -3122,7 +3122,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
               </div>
 
               <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.12] bg-[#0a0e18]/72 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_32px_rgba(0,0,0,0.44)] backdrop-blur-[6px] lg:px-5">
-                <TopLaserBeam color="#818cf8" glowColor="rgba(129, 140, 248, 0.55)" delayMs={1800} durationMs={4600} />
+                <TopLaserBeam color="#818cf8" glowColor="rgba(129, 140, 248, 0.55)" delayMs={4400} durationMs={10500} />
                 <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#d4d6f0]">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#818cf8] shadow-[0_0_8px_#818cf8]" />
                   <span className="truncate">{t("kpi.totalDividend")}</span>
@@ -3140,7 +3140,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
               {referralEnabled ? (
                 <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.12] bg-[#0a0e18]/72 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_32px_rgba(0,0,0,0.44)] backdrop-blur-[6px] lg:px-5">
-                  <TopLaserBeam color="#e879f9" glowColor="rgba(232, 121, 249, 0.55)" delayMs={2700} durationMs={4600} />
+                  <TopLaserBeam color="#e879f9" glowColor="rgba(232, 121, 249, 0.55)" delayMs={6600} durationMs={10500} />
                   <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#d4d6f0]">
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#e879f9] shadow-[0_0_8px_#e879f9]" />
                     <span className="truncate">{t("kpi.totalReferralPaid")}</span>
@@ -3218,7 +3218,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
           {/* LEFT: Stake & Lock (Luminous Violet-Indigo Crystal) */}
           <div className={`${stakeCard} flex flex-col justify-between p-4 sm:p-5`}>
-            <TopLaserBeam color="#818cf8" glowColor="rgba(129, 140, 248, 0.55)" delayMs={300} durationMs={6400} />
+            <TopLaserBeam color="#818cf8" glowColor="rgba(129, 140, 248, 0.55)" delayMs={400} durationMs={14000} />
             <div className="space-y-3.5">
               <div className="flex flex-nowrap items-center justify-between gap-2">
                 <h3 className="flex min-w-0 items-center gap-2 text-[1rem] font-semibold tracking-tight text-white">
@@ -3379,7 +3379,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
           {/* RIGHT: Premium Pool Sell & Burn (Crystalline Ice-Cyan & Pearl Chrome) */}
           <div className={`${redeemCard} flex flex-col justify-between p-4 sm:p-5`}>
-            <TopLaserBeam color="#38bdf8" glowColor="rgba(56, 189, 248, 0.55)" delayMs={1800} durationMs={6400} />
+            <TopLaserBeam color="#38bdf8" glowColor="rgba(56, 189, 248, 0.55)" delayMs={4200} durationMs={14000} />
             <div className="space-y-3.5">
               <div className="flex flex-nowrap items-center justify-between gap-2">
                 <h3 className="flex min-w-0 items-center gap-2 text-[1rem] font-semibold tracking-tight text-white">

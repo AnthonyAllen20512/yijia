@@ -81,7 +81,7 @@ function TopLaserBeam({
   color,
   glowColor,
   delayMs = 0,
-  durationMs = 5800,
+  durationMs = 12500,
   radius = 12,
 }: {
   color: string;

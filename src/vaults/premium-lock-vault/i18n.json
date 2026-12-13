@@ -286,7 +286,7 @@
     "stake.inviterValid": "邀请人资格校验通过。",
     "stake.inviterInvalidSelf": "不能填写自己的地址作为邀请人。",
     "stake.inviterInvalidRoot": "创世 0 号邀请人不可再绑定上级。",
-    "stake.inviterInvalidUnqualified": "该地址当前不具备邀请资格（非创世 0 号且无有效质押单）。",
+    "stake.inviterInvalidUnqualified": "该地址当前不具备邀请资格。",
     "redeem.insufficientPool": "溢价池当前余额为 0，暂无法卖出。",
     "redeem.exceedsQuota": "输入数量超过当前可用永久溢价额度。",
     "redeem.insufficientWalletToken": "钱包可用代币不足以补足非锁内销毁部分。",

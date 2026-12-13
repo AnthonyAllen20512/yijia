@@ -81,52 +81,138 @@ function TopLaserBeam({
   color,
   glowColor,
   delayMs = 0,
-  durationMs = 3600,
+  durationMs = 5800,
+  radius = 12,
 }: {
   color: string;
   glowColor: string;
   delayMs?: number;
   durationMs?: number;
+  radius?: number;
 }) {
-  const beamRef = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const trailRef = useRef<SVGRectElement>(null);
+  const coreRef = useRef<SVGRectElement>(null);
+  const headRef = useRef<SVGRectElement>(null);
+  const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   useEffect(() => {
-    const anim = beamRef.current?.animate(
-      [
-        { transform: "translateX(-120%)", opacity: 0 },
-        { transform: "translateX(-10%)", opacity: 1, offset: 0.25 },
-        { transform: "translateX(110%)", opacity: 1, offset: 0.75 },
-        { transform: "translateX(220%)", opacity: 0 },
-      ],
-      {
-        duration: durationMs,
-        delay: delayMs,
-        iterations: Infinity,
-        easing: "cubic-bezier(0.4, 0, 0.2, 1)",
-      },
+    const el = hostRef.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const w = Math.round(rect.width);
+      const h = Math.round(rect.height);
+      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (size.w <= 4 || size.h <= 4) return;
+    const opts: KeyframeAnimationOptions = {
+      duration: durationMs,
+      delay: delayMs,
+      iterations: Infinity,
+      easing: "linear",
+    };
+    const trailAnim = trailRef.current?.animate(
+      [{ strokeDashoffset: 0 }, { strokeDashoffset: -100 }],
+      opts,
+    );
+    const coreAnim = coreRef.current?.animate(
+      [{ strokeDashoffset: -10 }, { strokeDashoffset: -110 }],
+      opts,
+    );
+    const headAnim = headRef.current?.animate(
+      [{ strokeDashoffset: -20.5 }, { strokeDashoffset: -120.5 }],
+      opts,
     );
     return () => {
-      anim?.cancel();
+      trailAnim?.cancel();
+      coreAnim?.cancel();
+      headAnim?.cancel();
     };
-  }, [delayMs, durationMs]);
+  }, [delayMs, durationMs, size.h, size.w]);
+
+  const inset = 1;
+  const rx = Math.max(0, Math.min(radius - inset, Math.floor(Math.min(size.w, size.h) / 2) - inset));
 
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 overflow-hidden">
-      <div
-        className="h-[2px] w-full"
-        style={{
-          background: `linear-gradient(90deg, transparent 0%, ${color} 50%, transparent 100%)`,
-          boxShadow: `0 0 12px ${glowColor}`,
-        }}
-      />
-      <div
-        ref={beamRef}
-        className="absolute top-0 left-0 h-[2px] w-[42%] rounded-full"
-        style={{
-          background: `linear-gradient(90deg, transparent 0%, ${color} 45%, #ffffff 78%, transparent 100%)`,
-          boxShadow: `0 0 14px 1px ${glowColor}, 0 0 6px rgba(255,255,255,0.85)`,
-        }}
-      />
+    <div ref={hostRef} aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-[inherit]">
+      {size.w > 4 && size.h > 4 ? (
+        <svg
+          width={size.w}
+          height={size.h}
+          viewBox={`0 0 ${size.w} ${size.h}`}
+          fill="none"
+          className="block h-full w-full"
+        >
+          <rect
+            x={inset}
+            y={inset}
+            width={size.w - inset * 2}
+            height={size.h - inset * 2}
+            rx={rx}
+            ry={rx}
+            stroke={color}
+            strokeOpacity={0.18}
+            strokeWidth={1}
+          />
+          <rect
+            ref={trailRef}
+            x={inset}
+            y={inset}
+            width={size.w - inset * 2}
+            height={size.h - inset * 2}
+            rx={rx}
+            ry={rx}
+            pathLength={100}
+            stroke={color}
+            strokeOpacity={0.55}
+            strokeWidth={3.5}
+            strokeLinecap="round"
+            strokeDasharray="24 76"
+            style={{ filter: `drop-shadow(0 0 6px ${glowColor})` }}
+          />
+          <rect
+            ref={coreRef}
+            x={inset}
+            y={inset}
+            width={size.w - inset * 2}
+            height={size.h - inset * 2}
+            rx={rx}
+            ry={rx}
+            pathLength={100}
+            stroke={color}
+            strokeOpacity={0.95}
+            strokeWidth={1.8}
+            strokeLinecap="round"
+            strokeDasharray="14 86"
+            style={{ filter: `drop-shadow(0 0 4px ${color})` }}
+          />
+          <rect
+            ref={headRef}
+            x={inset}
+            y={inset}
+            width={size.w - inset * 2}
+            height={size.h - inset * 2}
+            rx={rx}
+            ry={rx}
+            pathLength={100}
+            stroke="#ffffff"
+            strokeOpacity={0.95}
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeDasharray="3.5 96.5"
+            style={{ filter: `drop-shadow(0 0 5px ${color})` }}
+          />
+        </svg>
+      ) : null}
     </div>
   );
 }

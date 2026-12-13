@@ -10,13 +10,13 @@
     "bindings": [
       {
         "chainId": 97,
-        "factoryAddress": "0x88d949b4d4d9deDDE91581132503060F769c80d1",
+        "factoryAddress": "0xD6c959074e3C56175Ce2c80BE56cC27521186d1F",
         "tokenAddresses": [
-          "0x7c848E312d44B4562e5c33f40c991320C8057777"
+          "0x29C098e3A41f7e72cd155DCC4c161a36dd3C7777"
         ],
         "externalContracts": [
           {
-            "address": "0x809FFcAD03b2C1F7cA8a460d2eB30E6397D7a639",
+            "address": "0x2CF1DCB536f0487D224A944Ee829aFE6b37FEb6F",
             "label": "PremiumReader"
           },
           {

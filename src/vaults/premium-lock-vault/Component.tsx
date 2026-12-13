@@ -19,7 +19,7 @@ import { oracleErrorAbi, premiumReaderAbi, premiumVaultAbi } from "./VaultABI";
 
 const PREMIUM_READER_BY_CHAIN: Record<number, Address> = {
   56: "0x00f469c5fee0504457fbf85fc7b4433edcfa8bb7",
-  97: "0x809FFcAD03b2C1F7cA8a460d2eB30E6397D7a639",
+  97: "0x2CF1DCB536f0487D224A944Ee829aFE6b37FEb6F",
 };
 
 function resolvePremiumReader(chainId: number): Address | undefined {
@@ -117,72 +117,147 @@ const barTrack = "overflow-hidden rounded-full bg-white/[0.08] ring-1 ring-inset
 const iridescentBarFill =
   "h-full rounded-full bg-[linear-gradient(90deg,#4f46e5_0%,#818cf8_55%,#38bdf8_100%)] shadow-[0_0_12px_rgba(99,102,241,0.55)] motion-safe:transition-[width] motion-safe:duration-500";
 
-// Animated Luminous Top Border Beam (Linear / Vercel style gliding comet + soft ambient top halo)
+// Animated 360° Orbiting Perimeter Border Beam (constant-speed glowing comet wrapping all 4 rounded sides)
 function TopLaserBeam({
   color,
   glowColor,
   delayMs = 0,
-  durationMs = 3400,
+  durationMs = 5200,
+  radius = 12,
 }: {
   color: string;
   glowColor: string;
   delayMs?: number;
   durationMs?: number;
+  radius?: number;
 }) {
-  const beamRef = useRef<HTMLDivElement>(null);
-  const haloRef = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const trailRef = useRef<SVGRectElement>(null);
+  const coreRef = useRef<SVGRectElement>(null);
+  const headRef = useRef<SVGRectElement>(null);
+  const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   useEffect(() => {
-    const beam = beamRef.current?.animate(
-      [
-        { transform: "translateX(-120%)", opacity: 0 },
-        { transform: "translateX(-10%)", opacity: 1, offset: 0.25 },
-        { transform: "translateX(110%)", opacity: 1, offset: 0.75 },
-        { transform: "translateX(220%)", opacity: 0 },
-      ],
-      { duration: durationMs, delay: delayMs, iterations: Infinity, easing: "cubic-bezier(0.4, 0, 0.2, 1)" },
+    const el = hostRef.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const w = Math.round(rect.width);
+      const h = Math.round(rect.height);
+      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (size.w <= 4 || size.h <= 4) return;
+    const opts: KeyframeAnimationOptions = {
+      duration: durationMs,
+      delay: delayMs,
+      iterations: Infinity,
+      easing: "linear",
+    };
+    const trailAnim = trailRef.current?.animate(
+      [{ strokeDashoffset: 0 }, { strokeDashoffset: -100 }],
+      opts,
     );
-    const halo = haloRef.current?.animate(
-      [
-        { transform: "translateX(-80%)", opacity: 0.15 },
-        { transform: "translateX(55%)", opacity: 0.75, offset: 0.5 },
-        { transform: "translateX(190%)", opacity: 0.15 },
-      ],
-      { duration: durationMs, delay: delayMs, iterations: Infinity, easing: "cubic-bezier(0.4, 0, 0.2, 1)" },
+    const coreAnim = coreRef.current?.animate(
+      [{ strokeDashoffset: -10 }, { strokeDashoffset: -110 }],
+      opts,
+    );
+    const headAnim = headRef.current?.animate(
+      [{ strokeDashoffset: -20.5 }, { strokeDashoffset: -120.5 }],
+      opts,
     );
     return () => {
-      beam?.cancel();
-      halo?.cancel();
+      trailAnim?.cancel();
+      coreAnim?.cancel();
+      headAnim?.cancel();
     };
-  }, [delayMs, durationMs]);
+  }, [delayMs, durationMs, size.h, size.w]);
+
+  const inset = 1;
+  const rx = Math.max(0, Math.min(radius - inset, Math.floor(Math.min(size.w, size.h) / 2) - inset));
 
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 overflow-hidden">
-      {/* Static fine glowing hairline */}
-      <div
-        className="h-[2px] w-full"
-        style={{
-          background: `linear-gradient(90deg, transparent 0%, ${color} 50%, transparent 100%)`,
-          boxShadow: `0 0 12px ${glowColor}`,
-        }}
-      />
-      {/* Animated high-energy comet sweeping along the hairline */}
-      <div
-        ref={beamRef}
-        className="absolute top-0 left-0 h-[2px] w-[42%] rounded-full"
-        style={{
-          background: `linear-gradient(90deg, transparent 0%, ${color} 45%, #ffffff 78%, transparent 100%)`,
-          boxShadow: `0 0 14px 1px ${glowColor}, 0 0 6px rgba(255,255,255,0.85)`,
-        }}
-      />
-      {/* Soft downward light spill from the gliding beam */}
-      <div
-        ref={haloRef}
-        className="absolute top-0 left-0 h-10 w-[55%]"
-        style={{
-          background: `radial-gradient(ellipse 60% 100% at 50% 0%, ${glowColor} 0%, transparent 100%)`,
-        }}
-      />
+    <div ref={hostRef} aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-[inherit]">
+      {size.w > 4 && size.h > 4 ? (
+        <svg
+          width={size.w}
+          height={size.h}
+          viewBox={`0 0 ${size.w} ${size.h}`}
+          fill="none"
+          className="block h-full w-full"
+        >
+          {/* Subtle continuous ambient rim */}
+          <rect
+            x={inset}
+            y={inset}
+            width={size.w - inset * 2}
+            height={size.h - inset * 2}
+            rx={rx}
+            ry={rx}
+            stroke={color}
+            strokeOpacity={0.18}
+            strokeWidth={1}
+          />
+          {/* Soft glowing outer comet trail */}
+          <rect
+            ref={trailRef}
+            x={inset}
+            y={inset}
+            width={size.w - inset * 2}
+            height={size.h - inset * 2}
+            rx={rx}
+            ry={rx}
+            pathLength={100}
+            stroke={color}
+            strokeOpacity={0.55}
+            strokeWidth={3.5}
+            strokeLinecap="round"
+            strokeDasharray="24 76"
+            style={{ filter: `drop-shadow(0 0 6px ${glowColor})` }}
+          />
+          {/* Crisp neon beam core */}
+          <rect
+            ref={coreRef}
+            x={inset}
+            y={inset}
+            width={size.w - inset * 2}
+            height={size.h - inset * 2}
+            rx={rx}
+            ry={rx}
+            pathLength={100}
+            stroke={color}
+            strokeOpacity={0.95}
+            strokeWidth={1.8}
+            strokeLinecap="round"
+            strokeDasharray="14 86"
+            style={{ filter: `drop-shadow(0 0 4px ${color})` }}
+          />
+          {/* White-hot leading comet tip */}
+          <rect
+            ref={headRef}
+            x={inset}
+            y={inset}
+            width={size.w - inset * 2}
+            height={size.h - inset * 2}
+            rx={rx}
+            ry={rx}
+            pathLength={100}
+            stroke="#ffffff"
+            strokeOpacity={0.95}
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeDasharray="3.5 96.5"
+            style={{ filter: `drop-shadow(0 0 5px ${color})` }}
+          />
+        </svg>
+      ) : null}
     </div>
   );
 }
@@ -646,6 +721,7 @@ interface VaultSnapshot {
   userReferralCanClaimNow: boolean;
   userReferralBuySpend: bigint;
   userDirectChildCount: number;
+  userIndirectChildCount: number;
   userInviter: Address;
   userBindingFinalized: boolean;
   userIsQualifiedInviter: boolean;
@@ -859,6 +935,7 @@ function buildPreviewSnapshot(isDexListed: boolean, nowSec: number): VaultSnapsh
     userReferralCanClaimNow: true,
     userReferralBuySpend: 0n,
     userDirectChildCount: 6,
+    userIndirectChildCount: 14,
     userInviter: ZERO_ADDRESS,
     userBindingFinalized: false,
     userIsQualifiedInviter: true,
@@ -934,6 +1011,7 @@ function buildEmptyVaultSnapshot(nowSec: number): VaultSnapshot {
     userReferralCanClaimNow: false,
     userReferralBuySpend: 0n,
     userDirectChildCount: 0,
+    userIndirectChildCount: 0,
     userInviter: ZERO_ADDRESS,
     userBindingFinalized: false,
     userIsQualifiedInviter: false,
@@ -1281,6 +1359,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         let userReferralCanClaimNow = false;
         let userReferralBuySpend = 0n;
         let userDirectChildCount = 0;
+        let userIndirectChildCount = 0;
         let userInviter: Address = ZERO_ADDRESS;
         let userBindingFinalized = false;
         let userIsQualifiedInviter = false;
@@ -1387,6 +1466,53 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           userReferralCanClaimNow = referralPreviewRaw.canClaimNow;
           userReferralBuySpend = referralPreviewRaw.referralBuySpend;
           userDirectChildCount = Number(uSum.directChildCount);
+          if (userDirectChildCount > 0 && Number(globalRaw.config.referralFundBps) > 0) {
+            const directChildren: Address[] = [];
+            let childOffset = 0n;
+            const childPageLimit = 50n;
+            const maxChildPages = 10;
+            for (let pageIdx = 0; pageIdx < maxChildPages; pageIdx += 1) {
+              const childPage = await sdk.readContract<{
+                meta: { nextOffset: bigint; total: bigint; hasMore: boolean };
+                items: readonly { child: Address }[];
+              }>({
+                contract: "PremiumReader",
+                address: readerAddress,
+                abi: premiumReaderAbi,
+                functionName: "directChildrenPage",
+                args: [context.vaultAddress, context.userAddress, childOffset, childPageLimit],
+              });
+              for (const entry of childPage.items) {
+                directChildren.push(entry.child);
+              }
+              if (!childPage.meta.hasMore || childPage.items.length === 0) break;
+              childOffset = childPage.meta.nextOffset;
+            }
+            if (directChildren.length > 0) {
+              const chunkSize = 25;
+              let indirectTotal = 0;
+              for (let start = 0; start < directChildren.length; start += chunkSize) {
+                const slice = directChildren.slice(start, start + chunkSize);
+                const subPages = await Promise.all(
+                  slice.map((childAddr) =>
+                    sdk.readContract<{
+                      meta: { total: bigint };
+                    }>({
+                      contract: "PremiumReader",
+                      address: readerAddress,
+                      abi: premiumReaderAbi,
+                      functionName: "directChildrenPage",
+                      args: [context.vaultAddress, childAddr, 0n, 1n],
+                    }),
+                  ),
+                );
+                for (const sub of subPages) {
+                  indirectTotal += Number(sub.meta.total);
+                }
+              }
+              userIndirectChildCount = indirectTotal;
+            }
+          }
           userInviter = uSum.inviter;
           userBindingFinalized = uSum.bindingFinalized;
           userIsQualifiedInviter = uSum.isQualifiedInviter;
@@ -1506,6 +1632,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           userReferralCanClaimNow,
           userReferralBuySpend,
           userDirectChildCount,
+          userIndirectChildCount,
           userInviter,
           userBindingFinalized,
           userIsQualifiedInviter,
@@ -2951,18 +3078,18 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             </Alert>
           ) : null}
 
-          {/* Top KPI Telemetry Bar (Widescreen 4-column crystal bar) */}
+          {/* Top KPI Telemetry Cards (Widescreen 4-column crystal cards with 360° orbiting border light) */}
           <section aria-label={t("title")} className="mt-4 lg:mt-5">
             <dl
-              className={`grid overflow-hidden rounded-xl border border-white/[0.13] bg-[#0a0e18]/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_32px_rgba(0,0,0,0.44)] backdrop-blur-[6px] ${
+              className={`grid gap-3 ${
                 referralEnabled
-                  ? "grid-cols-1 divide-y divide-white/[0.08] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x"
-                  : "grid-cols-1 divide-y divide-white/[0.08] sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+                  ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
+                  : "grid-cols-1 sm:grid-cols-3"
               }`}
             >
-              <div className={`relative min-w-0 overflow-hidden px-4 py-4 lg:px-5 ${referralEnabled ? "sm:border-b sm:border-r sm:border-white/[0.09] lg:border-b-0 lg:border-r-0" : ""}`}>
-                <TopLaserBeam color="#38bdf8" glowColor="rgba(56, 189, 248, 0.34)" delayMs={0} durationMs={3200} />
-                <dt className="flex items-center gap-2 truncate text-xs font-medium text-[#d4d6f0]">
+              <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.12] bg-[#0a0e18]/72 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_32px_rgba(0,0,0,0.44)] backdrop-blur-[6px] lg:px-5">
+                <TopLaserBeam color="#38bdf8" glowColor="rgba(56, 189, 248, 0.55)" delayMs={0} durationMs={4600} />
+                <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#d4d6f0]">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#67e8f9] shadow-[0_0_8px_#67e8f9]" />
                   <span className="truncate">{t("kpi.premiumPool")}</span>
                 </dt>
@@ -2977,9 +3104,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 </dd>
               </div>
 
-              <div className={`relative min-w-0 overflow-hidden px-4 py-4 lg:px-5 ${referralEnabled ? "sm:border-b sm:border-white/[0.09] lg:border-b-0" : ""}`}>
-                <TopLaserBeam color="#a78bfa" glowColor="rgba(167, 139, 250, 0.34)" delayMs={650} durationMs={3200} />
-                <dt className="flex items-center gap-2 truncate text-xs font-medium text-[#d4d6f0]">
+              <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.12] bg-[#0a0e18]/72 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_32px_rgba(0,0,0,0.44)] backdrop-blur-[6px] lg:px-5">
+                <TopLaserBeam color="#a78bfa" glowColor="rgba(167, 139, 250, 0.55)" delayMs={900} durationMs={4600} />
+                <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#d4d6f0]">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#a78bfa] shadow-[0_0_8px_#a78bfa]" />
                   <span className="truncate">{t("kpi.globalLocked")}</span>
                 </dt>
@@ -2994,9 +3121,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 </dd>
               </div>
 
-              <div className={`relative min-w-0 overflow-hidden px-4 py-4 lg:px-5 ${referralEnabled ? "sm:border-r sm:border-white/[0.09] lg:border-r-0" : ""}`}>
-                <TopLaserBeam color="#818cf8" glowColor="rgba(129, 140, 248, 0.34)" delayMs={1300} durationMs={3200} />
-                <dt className="flex items-center gap-2 truncate text-xs font-medium text-[#d4d6f0]">
+              <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.12] bg-[#0a0e18]/72 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_32px_rgba(0,0,0,0.44)] backdrop-blur-[6px] lg:px-5">
+                <TopLaserBeam color="#818cf8" glowColor="rgba(129, 140, 248, 0.55)" delayMs={1800} durationMs={4600} />
+                <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#d4d6f0]">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#818cf8] shadow-[0_0_8px_#818cf8]" />
                   <span className="truncate">{t("kpi.totalDividend")}</span>
                 </dt>
@@ -3012,9 +3139,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
               </div>
 
               {referralEnabled ? (
-                <div className="relative min-w-0 overflow-hidden px-4 py-4 lg:px-5">
-                  <TopLaserBeam color="#e879f9" glowColor="rgba(232, 121, 249, 0.34)" delayMs={1950} durationMs={3200} />
-                  <dt className="flex items-center gap-2 truncate text-xs font-medium text-[#d4d6f0]">
+                <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.12] bg-[#0a0e18]/72 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_32px_rgba(0,0,0,0.44)] backdrop-blur-[6px] lg:px-5">
+                  <TopLaserBeam color="#e879f9" glowColor="rgba(232, 121, 249, 0.55)" delayMs={2700} durationMs={4600} />
+                  <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#d4d6f0]">
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#e879f9] shadow-[0_0_8px_#e879f9]" />
                     <span className="truncate">{t("kpi.totalReferralPaid")}</span>
                   </dt>
@@ -3091,7 +3218,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
           {/* LEFT: Stake & Lock (Luminous Violet-Indigo Crystal) */}
           <div className={`${stakeCard} flex flex-col justify-between p-4 sm:p-5`}>
-            <TopLaserBeam color="#818cf8" glowColor="rgba(129, 140, 248, 0.36)" delayMs={300} durationMs={4200} />
+            <TopLaserBeam color="#818cf8" glowColor="rgba(129, 140, 248, 0.55)" delayMs={300} durationMs={6400} />
             <div className="space-y-3.5">
               <div className="flex flex-nowrap items-center justify-between gap-2">
                 <h3 className="flex min-w-0 items-center gap-2 text-[1rem] font-semibold tracking-tight text-white">
@@ -3252,7 +3379,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
           {/* RIGHT: Premium Pool Sell & Burn (Crystalline Ice-Cyan & Pearl Chrome) */}
           <div className={`${redeemCard} flex flex-col justify-between p-4 sm:p-5`}>
-            <TopLaserBeam color="#38bdf8" glowColor="rgba(56, 189, 248, 0.36)" delayMs={1500} durationMs={4200} />
+            <TopLaserBeam color="#38bdf8" glowColor="rgba(56, 189, 248, 0.55)" delayMs={1800} durationMs={6400} />
             <div className="space-y-3.5">
               <div className="flex flex-nowrap items-center justify-between gap-2">
                 <h3 className="flex min-w-0 items-center gap-2 text-[1rem] font-semibold tracking-tight text-white">
@@ -3664,11 +3791,17 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                   </p>
                 ) : null}
 
-                <dl className="grid grid-cols-3 gap-2.5 border-t border-white/[0.10] pt-3.5 sm:gap-3">
+                <dl className="grid grid-cols-2 gap-2.5 border-t border-white/[0.10] pt-3.5 sm:grid-cols-4 sm:gap-3">
                   <div className="min-w-0">
                     <dt className="truncate text-xs font-medium text-[#a5a7c8]">{t("referral.directCount")}</dt>
                     <dd className="mt-1.5 truncate whitespace-nowrap text-sm font-semibold tabular-nums text-white sm:text-base">
                       {active.userDirectChildCount}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="truncate text-xs font-medium text-[#a5a7c8]">{t("referral.indirectCount")}</dt>
+                    <dd className="mt-1.5 truncate whitespace-nowrap text-sm font-semibold tabular-nums text-white sm:text-base">
+                      {active.userIndirectChildCount}
                     </dd>
                   </div>
                   <div className="min-w-0">

@@ -1931,6 +1931,143 @@ export const premiumReaderAbi = [
     "stateMutability": "view"
   },
   {
+    "type": "function",
+    "name": "directChildrenPage",
+    "inputs": [
+      {
+        "name": "vaultAddr",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "owner",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "offset",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "limit",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "type": "tuple",
+        "internalType": "struct PremiumReader.ChildrenPage",
+        "components": [
+          {
+            "name": "meta",
+            "type": "tuple",
+            "internalType": "struct PremiumReader.PageMeta",
+            "components": [
+              {
+                "name": "snapshotBlock",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "snapshotTimestamp",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "offset",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "limit",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "nextOffset",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "total",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "hasMore",
+                "type": "bool",
+                "internalType": "bool"
+              }
+            ]
+          },
+          {
+            "name": "items",
+            "type": "tuple[]",
+            "internalType": "struct PremiumReader.ChildView[]",
+            "components": [
+              {
+                "name": "child",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "stats",
+                "type": "tuple",
+                "internalType": "struct PremiumVaultStorage.UserStats",
+                "components": [
+                  {
+                    "name": "locked",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "principalClaimed",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "redeemedToken",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "redeemedQuote",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "dividendPaid",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "referralAccrued",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "referralPaid",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  }
+                ]
+              },
+              {
+                "name": "isQualifiedInviter",
+                "type": "bool",
+                "internalType": "bool"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
     "type": "error",
     "name": "InvalidPage",
     "inputs": []

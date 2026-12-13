@@ -1643,6 +1643,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       snapshot.config.referralFundBps === 0 ||
       snapshot.userBindingFinalized ||
       !context.userAddress ||
+      (snapshot.config.rootInviter.toLowerCase() !== ZERO_ADDRESS.toLowerCase() &&
+        snapshot.config.rootInviter.toLowerCase() === context.userAddress.toLowerCase()) ||
       !readerAddress ||
       !trimmed ||
       !isValidAddress(trimmed)
@@ -1714,6 +1716,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const isNativeQuote = active.quoteToken.toLowerCase() === ZERO_ADDRESS.toLowerCase();
   const buybackEnabled = active.config.buybackFundBps > 0;
   const referralEnabled = active.config.referralFundBps > 0;
+  const userIsRootInviter =
+    Boolean(context.userAddress) &&
+    active.config.rootInviter.toLowerCase() !== ZERO_ADDRESS.toLowerCase() &&
+    context.userAddress!.toLowerCase() === active.config.rootInviter.toLowerCase();
   const premiumPct = Math.round(active.premiumBps / 100);
   const effectiveDexEnabled = usingPreviewData
     ? marketPhase !== "internal-market"
@@ -1818,7 +1824,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       return t("stake.insufficientFeeBnb");
     }
     const trimmedInv = inviterInput.trim();
-    if (referralEnabled && !active.userBindingFinalized && trimmedInv) {
+    if (referralEnabled && !userIsRootInviter && !active.userBindingFinalized && trimmedInv) {
       if (!isValidAddress(trimmedInv)) return t("errors.invalidInviterFormat");
       if (inviterCheck.candidate === trimmedInv && inviterCheck.valid === false) {
         if (inviterCheck.reason === "self") return t("stake.inviterInvalidSelf");
@@ -1842,6 +1848,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     parsedStakeAmount,
     referralEnabled,
     t,
+    userIsRootInviter,
     usingPreviewData,
   ]);
 
@@ -2387,7 +2394,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       reportActionError("stake", stakeBlockError, false);
       return;
     }
-    const trimmedInviter = inviterInput.trim();
+    const trimmedInviter = userIsRootInviter ? "" : inviterInput.trim();
     if (trimmedInviter && !isValidAddress(trimmedInviter)) {
       reportActionError("stake", t("errors.invalidInviterFormat"), false);
       return;
@@ -2416,7 +2423,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         : undefined,
       simulate: (_prepared, latestSnapshot) => {
         const inviterArg: Address =
-          referralEnabled && !latestSnapshot.userBindingFinalized && trimmedInviter
+          referralEnabled && !userIsRootInviter && !latestSnapshot.userBindingFinalized && trimmedInviter
             ? (trimmedInviter as Address)
             : ZERO_ADDRESS;
         return sdk.simulateContract({
@@ -3140,7 +3147,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 ) : null}
               </div>
 
-              {referralEnabled ? (
+              {referralEnabled && !userIsRootInviter ? (
                 <div className={`${glassSubtle} space-y-1.5 px-3.5 py-2.5 text-xs`}>
                   {active.userBindingFinalized ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[#e0e1f8]">

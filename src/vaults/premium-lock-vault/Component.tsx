@@ -19,7 +19,7 @@ import { oracleErrorAbi, premiumReaderAbi, premiumVaultAbi } from "./VaultABI";
 
 const PREMIUM_READER_BY_CHAIN: Record<number, Address> = {
   56: "0x00f469c5fee0504457fbf85fc7b4433edcfa8bb7",
-  97: "0x5B0f50A65eC26ec4ea9531ce8a2231a82890Daeb",
+  97: "0x809FFcAD03b2C1F7cA8a460d2eB30E6397D7a639",
 };
 
 function resolvePremiumReader(chainId: number): Address | undefined {

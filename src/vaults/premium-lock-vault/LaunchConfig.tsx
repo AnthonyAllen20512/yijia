@@ -10,6 +10,7 @@ import { Alert, StatusBadge } from "@/src/ui";
 const BPS_TOTAL = 10_000;
 const FIXED_REFERRAL_GEN1_BPS = 1_000; // Fixed 10%
 const FIXED_REFERRAL_GEN2_BPS = 500; // Fixed 5%
+const DEAD_ADDRESS = "0x000000000000000000000000000000000000dead";
 const MAX_UINT256 = (1n << 256n) - 1n;
 
 // Shared Institutional Pro Desk styling aligned with Component.tsx
@@ -249,11 +250,11 @@ export default function PremiumLockVaultLaunchConfig({
     const buybackBps = parsePercentToBps(buybackPct);
     const referralBps = parsePercentToBps(referralPct);
 
-    if (floorBps === null || floorBps <= 0 || floorBps > BPS_TOTAL) {
+    if (floorBps === null || floorBps < 0 || floorBps > BPS_TOTAL) {
       fieldInvalid.floorFundBps = true;
       errors.push(t("launchConfig.errors.floorPositive"));
     }
-    if (dividendBps === null || dividendBps <= 0 || dividendBps > BPS_TOTAL) {
+    if (dividendBps === null || dividendBps < 0 || dividendBps > BPS_TOTAL) {
       fieldInvalid.dividendFundBps = true;
       errors.push(t("launchConfig.errors.dividendPositive"));
     }
@@ -323,10 +324,12 @@ export default function PremiumLockVaultLaunchConfig({
     let resolvedRootInviter: string = ZERO_ADDRESS;
     if (referralEnabled) {
       const trimmedRoot = rootInviter.trim();
+      const lowerRoot = trimmedRoot.toLowerCase();
       if (
         trimmedRoot.length === 0 ||
         !isValidAddress(trimmedRoot) ||
-        trimmedRoot.toLowerCase() === ZERO_ADDRESS.toLowerCase()
+        lowerRoot === ZERO_ADDRESS.toLowerCase() ||
+        lowerRoot === DEAD_ADDRESS
       ) {
         fieldInvalid.rootInviter = true;
         errors.push(t("launchConfig.errors.rootInviter"));
@@ -474,15 +477,23 @@ export default function PremiumLockVaultLaunchConfig({
   const handleToggleBuyback = () => {
     if (evaluation.buybackEnabled) {
       const nextFloor = Math.min(BPS_TOTAL, evaluation.floorBps + evaluation.buybackBps);
-      setFloorPct(String(nextFloor / 100));
+      setFloorPct(formatBpsToInput(nextFloor));
       setBuybackPct("0");
       setBuyInterval("0");
       setPurchaseReservePct("0");
     } else {
-      const targetBuyback = Math.min(1500, Math.max(100, evaluation.floorBps - 100));
-      const nextFloor = Math.max(100, evaluation.floorBps - targetBuyback);
-      setFloorPct(String(nextFloor / 100));
-      setBuybackPct(String(targetBuyback / 100));
+      let need = 1500;
+      const takeFloor = Math.min(evaluation.floorBps, need);
+      need -= takeFloor;
+      const takeDividend = Math.min(evaluation.dividendBps, need);
+      need -= takeDividend;
+      const takeRef = Math.min(evaluation.referralBps, need);
+      need -= takeRef;
+      const allocated = takeFloor + takeDividend + takeRef;
+      setFloorPct(formatBpsToInput(evaluation.floorBps - takeFloor));
+      setDividendPct(formatBpsToInput(evaluation.dividendBps - takeDividend));
+      setReferralPct(formatBpsToInput(evaluation.referralBps - takeRef));
+      setBuybackPct(formatBpsToInput(allocated > 0 ? allocated : 1500));
       setBuyInterval("60");
       setPurchaseReservePct("10");
     }
@@ -491,14 +502,22 @@ export default function PremiumLockVaultLaunchConfig({
   const handleToggleReferral = () => {
     if (evaluation.referralEnabled) {
       const nextFloor = Math.min(BPS_TOTAL, evaluation.floorBps + evaluation.referralBps);
-      setFloorPct(String(nextFloor / 100));
+      setFloorPct(formatBpsToInput(nextFloor));
       setReferralPct("0");
       setRootInviter("");
     } else {
-      const targetRef = Math.min(500, Math.max(100, evaluation.floorBps - 100));
-      const nextFloor = Math.max(100, evaluation.floorBps - targetRef);
-      setFloorPct(String(nextFloor / 100));
-      setReferralPct(String(targetRef / 100));
+      let need = 500;
+      const takeFloor = Math.min(evaluation.floorBps, need);
+      need -= takeFloor;
+      const takeDividend = Math.min(evaluation.dividendBps, need);
+      need -= takeDividend;
+      const takeBuyback = Math.min(evaluation.buybackBps, need);
+      need -= takeBuyback;
+      const allocated = takeFloor + takeDividend + takeBuyback;
+      setFloorPct(formatBpsToInput(evaluation.floorBps - takeFloor));
+      setDividendPct(formatBpsToInput(evaluation.dividendBps - takeDividend));
+      setBuybackPct(formatBpsToInput(evaluation.buybackBps - takeBuyback));
+      setReferralPct(formatBpsToInput(allocated > 0 ? allocated : 500));
     }
   };
 

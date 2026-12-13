@@ -19,7 +19,7 @@ const PREMIUM_CURVE_FACTORY_SCHEMA: VaultLaunchSchema = {
   fields: [
     { name: "floorFundBps", fieldType: "uint16", description: "溢价池比例（四池合计100%）", decimals: 2 },
     { name: "dividendFundBps", fieldType: "uint16", description: "质押分红池比例（四池合计100%）", decimals: 2 },
-    { name: "buybackFundBps", fieldType: "uint16", description: "定时回购销毁池比例（0关闭，开启80%黑洞+20%裂变）", decimals: 2 },
+    { name: "buybackFundBps", fieldType: "uint16", description: "定时回购销毁池比例（0关闭，开启99%黑洞+1%裂变）", decimals: 2 },
     { name: "referralFundBps", fieldType: "uint16", description: "邀请奖励池比例（0关闭，默认5%直接回购代币进池）", decimals: 2 },
     { name: "lockDays", fieldType: "uint16", description: "锁仓天数（3-365天，默认100天）", decimals: 0 },
     { name: "premiumExtraBps", fieldType: "uint16", description: "溢价加价比例（0-100%，20%即120%盘面价）", decimals: 2 },
@@ -28,7 +28,7 @@ const PREMIUM_CURVE_FACTORY_SCHEMA: VaultLaunchSchema = {
     { name: "referralGen1Bps", fieldType: "uint16", description: "一代直推奖励比例（默认10%；关闭邀请填0）", decimals: 2 },
     { name: "referralGen2Bps", fieldType: "uint16", description: "二代间推奖励比例（默认5%；关闭邀请填0）", decimals: 2 },
     { name: "minStakePrincipal", fieldType: "uint256", description: "单笔最低质押门槛（默认50000e18即5W枚；0不限制）", decimals: 18 },
-    { name: "rootInviter", fieldType: "address", description: "创世0号邀请人地址（免质押初始上级；填0x0关闭）", decimals: 0 },
+    { name: "rootInviter", fieldType: "address", description: "创世0号邀请人地址（开启邀请时必填且不可为0x0；关闭邀请填0x0）", decimals: 0 },
   ],
 };
 
@@ -44,7 +44,7 @@ export default function PremiumLaunchConfigLocalPreviewPage() {
   );
 
   const factoryAddress = (manifest.match.bindings[0]?.factoryAddress ??
-    "0x451a550a410E02846a70cd26768b8fb03c6A3738") as `0x${string}`;
+    "0x88d949b4d4d9deDDE91581132503060F769c80d1") as `0x${string}`;
 
   const onChange = useCallback((next: VaultLaunchConfigResult) => {
     setRawResult(next);

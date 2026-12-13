@@ -977,7 +977,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const [loadingPage, setLoadingPage] = useState(false);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
-  const [stakeInput, setStakeInput] = useState("100000");
+  const [stakeInput, setStakeInput] = useState("");
   const [inviterInput, setInviterInput] = useState("");
   const [inviterCheck, setInviterCheck] = useState<InviterCheckState>({
     candidate: "",
@@ -985,7 +985,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     valid: null,
     reason: null,
   });
-  const [redeemInput, setRedeemInput] = useState("10000");
+  const [redeemInput, setRedeemInput] = useState("");
   const [useUnclaimedFirst, setUseUnclaimedFirst] = useState(true);
 
   const [injectOpen, setInjectOpen] = useState(false);

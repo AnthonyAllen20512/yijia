@@ -1210,10 +1210,17 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     setBusyStage(null);
   }, [scopeKey]);
 
+  const boundReaderAddr = (resolvePremiumReader(context) ?? "").toLowerCase();
+  const hostBoundVaultAddr = (context.host?.vaultInfo?.vault ?? "").toLowerCase();
+  const hostBoundFactoryAddr = (context.host?.vaultInfo?.vaultFactory ?? "").toLowerCase();
+  const hostBoundFound = context.host?.vaultInfo?.found === true;
+
   const readTicketPage = useCallback(
     async (requested: number, total: number, tickets: TicketView[], lockDays: number, block: bigint, filter: TicketFilter) => {
-      const readerAddress = resolvePremiumReader(context);
-      const owner = context.userAddress;
+      const currentSdk = live.current.sdk;
+      const currentContext = currentSdk.context;
+      const readerAddress = resolvePremiumReader(currentContext);
+      const owner = currentContext.userAddress;
       if (!readerAddress || !owner) throw new Error("Missing Reader or ticket owner");
       const count = filter === "all" ? total : filter === "open" ? tickets.length : total - tickets.length;
       const ticketPageMeta = ticketWindow(count, requested, block);
@@ -1229,7 +1236,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         if (!mountedRef.current || scopeKeyRef.current !== scopeKey || pageSeqRef.current !== requestSeq) {
           throw new Error("Superseded Reader request");
         }
-        const { meta, items } = await readPremium(sdk, "userTicketsPage", [context.vaultAddress, owner, BigInt(from), BigInt(limit)]);
+        const { meta, items } = await readPremium(currentSdk, "userTicketsPage", [currentContext.vaultAddress, owner, BigInt(from), BigInt(limit)]);
         if (meta.total !== BigInt(total) || meta.offset !== BigInt(from) ||
             meta.limit !== BigInt(limit) || meta.nextOffset !== BigInt(Math.min(total, from + limit)) ||
             meta.hasMore !== (meta.nextOffset < meta.total) || items.length !== Number(meta.nextOffset - meta.offset)) {
@@ -1242,7 +1249,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           if (item.record.owner.toLowerCase() !== owner.toLowerCase() || item.settled === openIds.has(item.id)) {
             throw new Error("Reader ticket status changed");
           }
-          return mapReaderTicket(item, lockDays, Number(meta.snapshotTimestamp), releaseCycleSeconds(context.chainId));
+          return mapReaderTicket(item, lockDays, Number(meta.snapshotTimestamp), releaseCycleSeconds(currentContext.chainId));
         });
       };
 
@@ -1264,13 +1271,15 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       if (completed.length < end) throw new Error("Reader history changed while filtering");
       return { pagedTickets: completed.slice(skip, end), ticketPageMeta };
     },
-    [context, scopeKey, sdk],
+    [boundReaderAddr, scopeKey],
   );
 
   const loadData = useCallback(
     async (): Promise<VaultSnapshot | null> => {
       const capturedScope = scopeKey;
       if (scopeKeyRef.current !== capturedScope) return null;
+      const currentSdk = live.current.sdk;
+      const currentContext = currentSdk.context;
       const seq = ++loadSeqRef.current;
       pageSeqRef.current += 1;
       const currentNow = Math.floor(Date.now() / 1000);
@@ -1280,14 +1289,14 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       const ticketFilter = ticketFilterRef.current;
 
       const hasVaultAddress =
-        isValidAddress(context.vaultAddress) &&
-        context.vaultAddress.toLowerCase() !== ZERO_ADDRESS.toLowerCase();
+        isValidAddress(currentContext.vaultAddress) &&
+        currentContext.vaultAddress.toLowerCase() !== ZERO_ADDRESS.toLowerCase();
 
-      if (context.extraConfig?.previewFixture === true && !readOnly) {
+      if (currentContext.extraConfig?.previewFixture === true && !readOnly) {
         if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) {
           return null;
         }
-        const previewSnap = buildPreviewSnapshot(marketPhase !== "internal-market", currentNow, context.chainId, targetOffset, ticketFilter);
+        const previewSnap = buildPreviewSnapshot(marketPhase !== "internal-market", currentNow, currentContext.chainId, targetOffset, ticketFilter);
         setPageError(false);
         setSnapshot(previewSnap);
         setUsingPreviewData(true);
@@ -1300,10 +1309,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       setLoadingReader(true);
 
       try {
-        const readerAddress = resolvePremiumReader(context);
-        const hostVault = context.host?.vaultInfo;
-        if (hostVault?.found && ((hostVault.vault && hostVault.vault.toLowerCase() !== context.vaultAddress.toLowerCase()) ||
-            (hostVault.vaultFactory && hostVault.vaultFactory.toLowerCase() !== context.factoryAddress?.toLowerCase()))) {
+        const readerAddress = resolvePremiumReader(currentContext);
+        const hostVault = currentContext.host?.vaultInfo;
+        if (hostVault?.found && ((hostVault.vault && hostVault.vault.toLowerCase() !== currentContext.vaultAddress.toLowerCase()) ||
+            (hostVault.vaultFactory && hostVault.vaultFactory.toLowerCase() !== currentContext.factoryAddress?.toLowerCase()))) {
           throw new Error("Vault and host binding disagree");
         }
         if (!hasVaultAddress || !readerAddress) {
@@ -1311,12 +1320,12 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         }
 
         const [globalRaw, metaRaw] = await Promise.all([
-          readPremium(sdk, "globalSummary", [context.vaultAddress]),
-          readPremium(sdk, "vaultMeta", [context.vaultAddress]),
+          readPremium(currentSdk, "globalSummary", [currentContext.vaultAddress]),
+          readPremium(currentSdk, "vaultMeta", [currentContext.vaultAddress]),
         ]);
 
         if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) return null;
-        if (!context.tokenAddress || globalRaw.taxToken.toLowerCase() !== context.tokenAddress.toLowerCase() ||
+        if (!currentContext.tokenAddress || globalRaw.taxToken.toLowerCase() !== currentContext.tokenAddress.toLowerCase() ||
             metaRaw.taxToken.toLowerCase() !== globalRaw.taxToken.toLowerCase() ||
             metaRaw.quoteToken.toLowerCase() !== globalRaw.quoteToken.toLowerCase() ||
             metaRaw.quoteDecimals !== globalRaw.quoteDecimals || globalRaw.blockTimestamp <= 0n ||
@@ -1369,17 +1378,17 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         const chainNow = Number(globalRaw.blockTimestamp);
         const readerTimeOffset = chainNow - Math.floor(Date.now() / 1000);
 
-        if (context.userAddress) {
+        if (currentContext.userAddress) {
           const [userSummaryTuple, referralPreviewRaw] = await Promise.all([
-            readPremium(sdk, "userSummary", [context.vaultAddress, context.userAddress]),
-            readPremium(sdk, "userReferralPreview", [context.vaultAddress, context.userAddress]),
+            readPremium(currentSdk, "userSummary", [currentContext.vaultAddress, currentContext.userAddress]),
+            readPremium(currentSdk, "userReferralPreview", [currentContext.vaultAddress, currentContext.userAddress]),
           ]);
 
           if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) return null;
           const [uSum, uActiveRaw] = userSummaryTuple;
           if (BigInt(uActiveRaw.length) !== uSum.activeTicketCount || uSum.activeTicketCount > uSum.totalTicketCount ||
               new Set(uActiveRaw.map(item => item.id)).size !== uActiveRaw.length ||
-              uActiveRaw.some(item => item.settled || item.record.owner.toLowerCase() !== context.userAddress!.toLowerCase())) {
+              uActiveRaw.some(item => item.settled || item.record.owner.toLowerCase() !== currentContext.userAddress!.toLowerCase())) {
             throw new Error("Reader active ticket list is inconsistent");
           }
           activeLockedTotal = uSum.activeLockedTotal;
@@ -1410,7 +1419,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             const childPageLimit = 50n;
             while (childOffset < uSum.directChildCount) {
               if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) return null;
-              const childPage = await readPremium(sdk, "directChildrenPage", [context.vaultAddress, context.userAddress, childOffset, childPageLimit]);
+              const childPage = await readPremium(currentSdk, "directChildrenPage", [currentContext.vaultAddress, currentContext.userAddress, childOffset, childPageLimit]);
               if (childPage.meta.total !== uSum.directChildCount || childPage.meta.nextOffset > uSum.directChildCount ||
                   childPage.meta.hasMore !== (childPage.meta.nextOffset < uSum.directChildCount) ||
                   childPage.meta.nextOffset !== childOffset + BigInt(childPage.items.length) || !childPage.items.length) {
@@ -1428,7 +1437,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 const slice = directChildren.slice(start, start + chunkSize);
                 const subPages = await Promise.all(
                   slice.map((childAddr) =>
-                    readPremium(sdk, "directChildrenPage", [context.vaultAddress, childAddr, 0n, 1n]),
+                    readPremium(currentSdk, "directChildrenPage", [currentContext.vaultAddress, childAddr, 0n, 1n]),
                   ),
                 );
                 for (const sub of subPages) {
@@ -1446,36 +1455,49 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           totalTicketCount = Number(uSum.totalTicketCount);
 
           activeTickets = [...uActiveRaw]
-            .map((item) => mapReaderTicket(item, lockDays, chainNow, releaseCycleSeconds(context.chainId)))
+            .map((item) => mapReaderTicket(item, lockDays, chainNow, releaseCycleSeconds(currentContext.chainId)))
             .sort(oldestFirst);
 
           if (uSum.totalTicketCount > 0n) {
-            let claimOffset = 0n;
             const allPrincipalIds: bigint[] = [];
             const allDividendIds: bigint[] = [];
             let claimablePrincipalSum = 0n;
             let claimableDividendSum = 0n;
-            while (claimOffset < uSum.totalTicketCount) {
+            const claimOffsets: bigint[] = [];
+            for (let off = 0n; off < uSum.totalTicketCount; off += 50n) {
+              claimOffsets.push(off);
+            }
+            const claimChunkSize = 5;
+            for (let start = 0; start < claimOffsets.length; start += claimChunkSize) {
               if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) return null;
-              const cPage = await readPremium(sdk, "claimableTicketIdsPage", [
-                context.vaultAddress,
-                context.userAddress,
-                claimOffset,
-                50n,
-              ]);
-              if (
-                cPage.meta.total !== uSum.totalTicketCount ||
-                cPage.meta.nextOffset > uSum.totalTicketCount ||
-                cPage.meta.nextOffset <= claimOffset ||
-                cPage.meta.hasMore !== (cPage.meta.nextOffset < uSum.totalTicketCount)
-              ) {
-                throw new Error("Reader claimable ticket page changed");
+              const slice = claimOffsets.slice(start, start + claimChunkSize);
+              const pages = await Promise.all(
+                slice.map((off) =>
+                  readPremium(currentSdk, "claimableTicketIdsPage", [
+                    currentContext.vaultAddress,
+                    currentContext.userAddress as Address,
+                    off,
+                    50n,
+                  ]),
+                ),
+              );
+              for (let idx = 0; idx < pages.length; idx++) {
+                const cPage = pages[idx];
+                const expectedOffset = slice[idx];
+                const expectedNext = expectedOffset + 50n > uSum.totalTicketCount ? uSum.totalTicketCount : expectedOffset + 50n;
+                if (
+                  cPage.meta.total !== uSum.totalTicketCount ||
+                  cPage.meta.offset !== expectedOffset ||
+                  cPage.meta.nextOffset !== expectedNext ||
+                  cPage.meta.hasMore !== (expectedNext < uSum.totalTicketCount)
+                ) {
+                  throw new Error("Reader claimable ticket page changed");
+                }
+                allPrincipalIds.push(...cPage.principalIds);
+                allDividendIds.push(...cPage.dividendIds);
+                claimablePrincipalSum += cPage.claimablePrincipalTotal;
+                claimableDividendSum += cPage.claimableDividendTotal;
               }
-              claimOffset = cPage.meta.nextOffset;
-              allPrincipalIds.push(...cPage.principalIds);
-              allDividendIds.push(...cPage.dividendIds);
-              claimablePrincipalSum += cPage.claimablePrincipalTotal;
-              claimableDividendSum += cPage.claimableDividendTotal;
             }
             claimablePrincipalIds = allPrincipalIds;
             claimableDividendIds = allDividendIds;
@@ -1592,12 +1614,14 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       }
     },
     [
-      context,
+      boundReaderAddr,
+      hostBoundFactoryAddr,
+      hostBoundFound,
+      hostBoundVaultAddr,
       readOnly,
       marketPhase,
       readTicketPage,
       scopeKey,
-      sdk,
       t,
     ],
   );
@@ -2201,8 +2225,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         if (action === "claimReferral") return snap.userReferralPending > 0n &&
           (snap.userReferralCanClaimNow || snap.userReferralBuySpend > 0n);
         const ids = (action === "claimPrincipal" ? claimablePrincipalIds : claimableDividendIds).slice(0, 50);
-        const now = (action === "claimPrincipal" ? snap.claimablePrincipalIds : snap.claimableDividendIds).slice(0, 50);
-        return ids.length > 0 && now.length === ids.length && now.every((id, idx) => id === ids[idx]);
+        const nowAll = action === "claimPrincipal" ? snap.claimablePrincipalIds : snap.claimableDividendIds;
+        const nowSet = new Set(nowAll);
+        return ids.length > 0 && nowAll.length > 0 && ids.every((id) => nowSet.has(id));
       };
       if (!validate(latest)) throw new Error("PREMIUM_REVIEW");
       if (approval && !approval.isSynced(latest)) {
@@ -2399,13 +2424,13 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       action: "claimPrincipal",
       initialSnapshot: active,
       successMessageKey: "messages.claimPrincipalSuccess",
-      simulate: () =>
+      simulate: (_prepared, latestSnapshot) =>
         live.current.sdk.simulateContract({
           contract: "vault",
           address: context.vaultAddress,
           abi: premiumVaultAbi,
           functionName: "claimPrincipal",
-          args: [claimablePrincipalIds.slice(0, 50)],
+          args: [latestSnapshot.claimablePrincipalIds.slice(0, 50)],
         }),
     });
   }
@@ -2423,13 +2448,13 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       action: "claimDividends",
       initialSnapshot: active,
       successMessageKey: "messages.claimDividendsSuccess",
-      simulate: () =>
+      simulate: (_prepared, latestSnapshot) =>
         live.current.sdk.simulateContract({
           contract: "vault",
           address: context.vaultAddress,
           abi: premiumVaultAbi,
           functionName: "claimDividends",
-          args: [claimableDividendIds.slice(0, 50)],
+          args: [latestSnapshot.claimableDividendIds.slice(0, 50)],
         }),
     });
   }
@@ -3238,8 +3263,23 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                     </span>
                   </label>
                 )}
-                {err ? <p id={`${amountId}-error`} role="status" className="rounded-lg bg-[#441f25]/80 p-2 text-xs leading-5 text-[#ffd6bd] sm:text-[13px]">{err}</p>
-                  : !staking && canSellNow && sale.poolLimited ? <p role="status" className="text-xs leading-5 text-[#ffe0ac]">{t("redeem.poolLimit", undefined, {amount:tokenText(sale.limit),symbol:tokenSymbol})}</p> : null}
+                {(() => {
+                  const inviterShownInline =
+                    staking &&
+                    err !== null &&
+                    (err === t("stake.inviterChecking") ||
+                      err === t("stake.inviterCheckFailed") ||
+                      err === t("stake.inviterInvalidSelf") ||
+                      err === t("stake.inviterInvalidRoot") ||
+                      err === t("stake.inviterInvalidUnqualified"));
+                  if (err && !inviterShownInline) {
+                    return <p id={`${amountId}-error`} role="status" className="rounded-lg bg-[#441f25]/80 p-2 text-xs leading-5 text-[#ffd6bd] sm:text-[13px]">{err}</p>;
+                  }
+                  if (!staking && canSellNow && sale.poolLimited) {
+                    return <p role="status" className="text-xs leading-5 text-[#ffe0ac]">{t("redeem.poolLimit", undefined, {amount:tokenText(sale.limit),symbol:tokenSymbol})}</p>;
+                  }
+                  return null;
+                })()}
                 <div className="flex min-w-0 flex-col">
                   <div className="flex min-w-0 flex-col gap-3">
                     {!staking ? (
@@ -3466,7 +3506,19 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 </nav>
               ) : null}
             </div>
-            {pageError ? <p role="alert" className="mt-2 text-xs text-[#ffc6bd]">{t("tickets.pageError")}</p> : null}
+            {pageError ? (
+              <div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#ffc6bd]">
+                <span>{t("tickets.pageError")}</span>
+                <button
+                  type="button"
+                  disabled={loadingReader || pageBusy}
+                  onClick={() => void loadData()}
+                  className="shrink-0 font-medium text-[#e6ecff] underline underline-offset-2 hover:text-white disabled:opacity-50"
+                >
+                  {t("reader.retryBtn")}
+                </button>
+              </div>
+            ) : null}
           </div>
         </section>
         <div data-section="personal" className="flex min-w-0 flex-col gap-4 [@container(min-width:960px)]:col-start-2 [@container(min-width:960px)]:row-start-1">

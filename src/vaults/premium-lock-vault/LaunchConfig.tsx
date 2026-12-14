@@ -671,20 +671,23 @@ export default function PremiumLockVaultLaunchConfig({
     tokenLabel,
   ]);
 
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
   useEffect(() => {
     if (!evaluation.isValid) {
-      onChange({
+      onChangeRef.current({
         status: "invalid",
         errors: evaluation.errors,
       });
       return;
     }
-    onChange({
+    onChangeRef.current({
       status: "valid",
       values: evaluation.values,
       summary: evaluation.summary,
     });
-  }, [evaluation, onChange]);
+  }, [evaluation]);
 
   const formatBpsToInput = (bps: number): string => {
     const pct = bps / 100;
@@ -699,14 +702,15 @@ export default function PremiumLockVaultLaunchConfig({
       setBuyInterval("0");
       setPurchaseReservePct("0");
     } else {
-      let need = 1500;
+      const free = Math.max(0, BPS_TOTAL - evaluation.totalBps);
+      let need = Math.max(0, 1500 - free);
       const takeFloor = Math.min(evaluation.floorBps, need);
       need -= takeFloor;
       const takeDividend = Math.min(evaluation.dividendBps, need);
       need -= takeDividend;
       const takeRef = Math.min(evaluation.referralBps, need);
       need -= takeRef;
-      const allocated = takeFloor + takeDividend + takeRef;
+      const allocated = Math.min(1500, free) + takeFloor + takeDividend + takeRef;
       setFloorPct(formatBpsToInput(evaluation.floorBps - takeFloor));
       setDividendPct(formatBpsToInput(evaluation.dividendBps - takeDividend));
       setReferralPct(formatBpsToInput(evaluation.referralBps - takeRef));
@@ -730,17 +734,22 @@ export default function PremiumLockVaultLaunchConfig({
       setReferralGen2Pct("0");
       setRootInviter("");
     } else {
-      let need = 500;
+      const free = Math.max(0, BPS_TOTAL - evaluation.totalBps);
+      let need = Math.max(0, 500 - free);
       const takeFloor = Math.min(evaluation.floorBps, need);
       need -= takeFloor;
       const takeDividend = Math.min(evaluation.dividendBps, need);
       need -= takeDividend;
       const takeBuyback = Math.min(evaluation.buybackBps, need);
       need -= takeBuyback;
-      const allocated = takeFloor + takeDividend + takeBuyback;
+      const allocated = Math.min(500, free) + takeFloor + takeDividend + takeBuyback;
       setFloorPct(formatBpsToInput(evaluation.floorBps - takeFloor));
       setDividendPct(formatBpsToInput(evaluation.dividendBps - takeDividend));
       setBuybackPct(formatBpsToInput(evaluation.buybackBps - takeBuyback));
+      if (takeBuyback > 0 && takeBuyback === evaluation.buybackBps) {
+        setBuyInterval("0");
+        setPurchaseReservePct("0");
+      }
       setReferralPct(formatBpsToInput(allocated > 0 ? allocated : 500));
       if ((parsePercentToBps(referralGen1Pct) ?? 0) === 0 && (parsePercentToBps(referralGen2Pct) ?? 0) === 0) {
         setReferralGen1Pct(DEFAULT_REFERRAL_GEN1_PCT);
@@ -830,9 +839,25 @@ export default function PremiumLockVaultLaunchConfig({
       value: buybackPct,
       otherBps: evaluation.floorBps + evaluation.dividendBps + evaluation.referralBps,
       onInputChange: (v: string) =>
-        clampPoolInput(v, evaluation.floorBps + evaluation.dividendBps + evaluation.referralBps, setBuybackPct),
+        clampPoolInput(v, evaluation.floorBps + evaluation.dividendBps + evaluation.referralBps, (next) => {
+          setBuybackPct(next);
+          if ((parsePercentToBps(next) ?? 0) > 0) {
+            if ((parseUint16Int(buyInterval) ?? 0) < 10) setBuyInterval("60");
+            if ((parsePercentToBps(purchaseReservePct) ?? 0) < 100) setPurchaseReservePct("10");
+          }
+        }),
       onSliderChange: (v: string) =>
-        clampPoolSlider(v, evaluation.floorBps + evaluation.dividendBps + evaluation.referralBps, setBuybackPct),
+        clampPoolSlider(v, evaluation.floorBps + evaluation.dividendBps + evaluation.referralBps, (next) => {
+          setBuybackPct(next);
+          const nextBps = parsePercentToBps(next) ?? 0;
+          if (nextBps === 0) {
+            setBuyInterval("0");
+            setPurchaseReservePct("0");
+          } else {
+            if ((parseUint16Int(buyInterval) ?? 0) < 10) setBuyInterval("60");
+            if ((parsePercentToBps(purchaseReservePct) ?? 0) < 100) setPurchaseReservePct("10");
+          }
+        }),
       bps: evaluation.buybackBps,
       invalid: Boolean(evaluation.fieldInvalid.buybackFundBps || evaluation.fieldInvalid.totalBps),
       color: "#b6c7ff",
@@ -1004,6 +1029,10 @@ export default function PremiumLockVaultLaunchConfig({
                             onChange={(e) => pool.onInputChange(e.target.value)}
                             onBlur={(e) => {
                               // Wait for the complete percentage, including fractional values like 0.5.
+                              if (pool.key === "buybackFundBps" && parsePercentToBps(e.target.value) === 0) {
+                                setBuyInterval("0");
+                                setPurchaseReservePct("0");
+                              }
                               if (pool.key === "referralFundBps" && parsePercentToBps(e.target.value) === 0) {
                                 setRootInviter("");
                                 setReferralGen1Pct("0");
@@ -1237,11 +1266,12 @@ export default function PremiumLockVaultLaunchConfig({
                     <input
                       name="buyIntervalSeconds"
                       inputMode="numeric"
+                      disabled={!evaluation.buybackEnabled}
                       value={buyInterval}
                       onChange={(e) => setBuyInterval(e.target.value)}
                       placeholder="60"
                       aria-invalid={Boolean(evaluation.fieldInvalid.buyIntervalSeconds)}
-                      className={rawInput}
+                      className={`${rawInput} disabled:cursor-not-allowed`}
                     />
                     <span className={`shrink-0 text-xs font-semibold ${vaultInk.unit}`}>
                       {t("launchConfig.units.seconds")}
@@ -1265,11 +1295,12 @@ export default function PremiumLockVaultLaunchConfig({
                       name="purchaseReserveBps"
                       data-launch-config-unit="human"
                       inputMode="decimal"
+                      disabled={!evaluation.buybackEnabled}
                       value={purchaseReservePct}
                       onChange={(e) => setPurchaseReservePct(e.target.value)}
                       placeholder="10"
                       aria-invalid={Boolean(evaluation.fieldInvalid.purchaseReserveBps)}
-                      className={rawInput}
+                      className={`${rawInput} disabled:cursor-not-allowed`}
                     />
                     <span className={`shrink-0 text-xs font-semibold ${vaultInk.buyback}`}>%</span>
                   </div>
@@ -1339,11 +1370,12 @@ export default function PremiumLockVaultLaunchConfig({
                       name="referralGen1Bps"
                       data-launch-config-unit="human"
                       inputMode="decimal"
+                      disabled={!evaluation.referralEnabled}
                       value={referralGen1Pct}
                       onChange={(e) => clampReferralRateInput(e.target.value, setReferralGen1Pct)}
                       placeholder={DEFAULT_REFERRAL_GEN1_PCT}
                       aria-invalid={Boolean(evaluation.fieldInvalid.referralGen1Bps)}
-                      className={rawInput}
+                      className={`${rawInput} disabled:cursor-not-allowed`}
                     />
                     <span className={`shrink-0 text-xs font-semibold ${vaultInk.referral}`}>%</span>
                   </div>
@@ -1365,11 +1397,12 @@ export default function PremiumLockVaultLaunchConfig({
                       name="referralGen2Bps"
                       data-launch-config-unit="human"
                       inputMode="decimal"
+                      disabled={!evaluation.referralEnabled}
                       value={referralGen2Pct}
                       onChange={(e) => clampReferralRateInput(e.target.value, setReferralGen2Pct)}
                       placeholder={DEFAULT_REFERRAL_GEN2_PCT}
                       aria-invalid={Boolean(evaluation.fieldInvalid.referralGen2Bps)}
-                      className={rawInput}
+                      className={`${rawInput} disabled:cursor-not-allowed`}
                     />
                     <span className={`shrink-0 text-xs font-semibold ${vaultInk.referral}`}>%</span>
                   </div>
@@ -1392,11 +1425,12 @@ export default function PremiumLockVaultLaunchConfig({
                     <input
                       name="rootInviter"
                       required={evaluation.referralEnabled}
+                      disabled={!evaluation.referralEnabled}
                       value={rootInviter}
                       onChange={(e) => setRootInviter(e.target.value)}
                       placeholder={t("launchConfig.fields.rootInviter.placeholder")}
                       aria-invalid={Boolean(evaluation.fieldInvalid.rootInviter)}
-                      className={`${rawInput} font-mono text-[13px]`}
+                      className={`${rawInput} font-mono text-[13px] disabled:cursor-not-allowed`}
                     />
                   </div>
                 </label>

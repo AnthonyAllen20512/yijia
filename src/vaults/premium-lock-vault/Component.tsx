@@ -20,7 +20,7 @@ import { oracleErrorAbi, premiumReaderAbi, premiumVaultAbi } from "./VaultABI";
 
 // These are the two fixed external contracts declared in manifest.match.bindings.
 const BSC_READER = "0x00f469c5fee0504457fbf85fc7b4433edcfa8bb7";
-const BSC_TESTNET_READER = "0xD12a49574E313BfCCD70EDA1912Cb7837239eeA1";
+const BSC_TESTNET_READER = "0x0A7485E2f3c94fe203918CeC6420166aca72de9b";
 
 function resolvePremiumReader(context: FlapVaultSdk["context"]) {
   const { chainId, factoryAddress, manifest } = context;
@@ -545,6 +545,8 @@ interface VaultSnapshot {
   portalStatus: number;
   activeTicketCount: number;
   tickets: TicketView[];
+  claimablePrincipalIds: bigint[];
+  claimableDividendIds: bigint[];
   pagedTickets: TicketView[];
   totalTicketCount: number;
   ticketFilter: TicketFilter;
@@ -840,6 +842,8 @@ function buildPreviewSnapshot(isDexListed: boolean, nowSec: number, chainId: num
     portalStatus: isDexListed ? 4 : 1,
     activeTicketCount: previewTickets.length,
     tickets: previewTickets,
+    claimablePrincipalIds: previewTickets.filter(item => item.unclaimedPrincipal > 0n).map(item => item.id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    claimableDividendIds: previewTickets.filter(item => item.dividendPending > 0n).map(item => item.id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     totalTicketCount: history.length,
     ticketFilter,
     pagedTickets: filtered.slice(ticketPageMeta.offset, ticketPageMeta.nextOffset),
@@ -917,6 +921,8 @@ function buildEmptyVaultSnapshot(nowSec: number): VaultSnapshot {
     portalStatus: 0,
     activeTicketCount: 0,
     tickets: [],
+    claimablePrincipalIds: [],
+    claimableDividendIds: [],
     pagedTickets: [],
     totalTicketCount: 0,
     ticketFilter: "all",
@@ -989,6 +995,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
   const [stakeInput, setStakeInput] = useState("");
   const [inviterInput, setInviterInput] = useState("");
+  const [inviterRetrySeq, setInviterRetrySeq] = useState(0);
   const [inviterCheck, setInviterCheck] = useState<InviterCheckState>({
     candidate: "",
     checking: false,
@@ -1196,6 +1203,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     setPoolFocus(-1);
     setHelp(null);
     setLoadingPage(false);
+    setInviterRetrySeq(0);
     setInviterCheck({ candidate: "", checking: false, valid: null, reason: null, checkError: false });
     setBusyAction(null);
     setBusyKind(null);
@@ -1345,6 +1353,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         let activeTicketCount = 0;
         let totalTicketCount = 0;
         let activeTickets: TicketView[] = [];
+        let claimablePrincipalIds: bigint[] = [];
+        let claimableDividendIds: bigint[] = [];
         let pagedTickets: TicketView[] = [];
         let ticketPageMeta: TicketPageMeta = {
           snapshotBlock: globalRaw.blockNumber,
@@ -1439,6 +1449,40 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             .map((item) => mapReaderTicket(item, lockDays, chainNow, releaseCycleSeconds(context.chainId)))
             .sort(oldestFirst);
 
+          if (uSum.totalTicketCount > 0n) {
+            let claimOffset = 0n;
+            const allPrincipalIds: bigint[] = [];
+            const allDividendIds: bigint[] = [];
+            let claimablePrincipalSum = 0n;
+            let claimableDividendSum = 0n;
+            while (claimOffset < uSum.totalTicketCount) {
+              if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) return null;
+              const cPage = await readPremium(sdk, "claimableTicketIdsPage", [
+                context.vaultAddress,
+                context.userAddress,
+                claimOffset,
+                50n,
+              ]);
+              if (
+                cPage.meta.total !== uSum.totalTicketCount ||
+                cPage.meta.nextOffset > uSum.totalTicketCount ||
+                cPage.meta.nextOffset <= claimOffset ||
+                cPage.meta.hasMore !== (cPage.meta.nextOffset < uSum.totalTicketCount)
+              ) {
+                throw new Error("Reader claimable ticket page changed");
+              }
+              claimOffset = cPage.meta.nextOffset;
+              allPrincipalIds.push(...cPage.principalIds);
+              allDividendIds.push(...cPage.dividendIds);
+              claimablePrincipalSum += cPage.claimablePrincipalTotal;
+              claimableDividendSum += cPage.claimableDividendTotal;
+            }
+            claimablePrincipalIds = allPrincipalIds;
+            claimableDividendIds = allDividendIds;
+            activeUnclaimedTotal = claimablePrincipalSum;
+            activeDividendPending = claimableDividendSum;
+          }
+
           ({ pagedTickets, ticketPageMeta } = await readTicketPage(
             targetOffset, totalTicketCount, activeTickets, lockDays, globalRaw.blockNumber, ticketFilter,
           ));
@@ -1521,6 +1565,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           userWeightShareBps,
           activeTicketCount,
           tickets: activeTickets,
+          claimablePrincipalIds,
+          claimableDividendIds,
           ticketFilter,
           totalTicketCount,
           pagedTickets,
@@ -1607,20 +1653,29 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     if (dexAvailable) setWaitingMarket(false);
   }, [dexAvailable]);
 
+  const hasSnapshotForInviter = snapshot !== null;
+  const inviterReferralEnabled = (snapshot?.config.referralFundBps ?? 0) > 0;
+  const inviterBindingFinalized = snapshot?.userBindingFinalized ?? false;
+  const inviterRootAddr = (snapshot?.config.rootInviter ?? ZERO_ADDRESS).toLowerCase();
+  const inviterReaderAddr = (resolvePremiumReader(context) ?? "").toLowerCase();
+  const inviterVaultAddr = (context.vaultAddress ?? "").toLowerCase();
+  const inviterUserAddr = (context.userAddress ?? "").toLowerCase();
+
   // Real-time inviter pre-validation via PremiumReader.checkInviter
+  // Depends only on primitive keys so 20s polling, page flips, and stake submission never re-trigger checking loops.
   useEffect(() => {
     const seq = ++inviterSeqRef.current;
     const trimmed = inviterInput.trim();
-    const readerAddress = resolvePremiumReader(context);
     if (
       usingPreviewData ||
-      !snapshot ||
-      snapshot.config.referralFundBps === 0 ||
-      snapshot.userBindingFinalized ||
-      !context.userAddress ||
-      (snapshot.config.rootInviter.toLowerCase() !== ZERO_ADDRESS.toLowerCase() &&
-        snapshot.config.rootInviter.toLowerCase() === context.userAddress.toLowerCase()) ||
-      !readerAddress ||
+      !hasSnapshotForInviter ||
+      !inviterReferralEnabled ||
+      inviterBindingFinalized ||
+      !inviterUserAddr ||
+      (inviterRootAddr !== ZERO_ADDRESS.toLowerCase() &&
+        inviterRootAddr === inviterUserAddr) ||
+      !inviterReaderAddr ||
+      !inviterVaultAddr ||
       !trimmed ||
       !isValidAddress(trimmed)
     ) {
@@ -1632,7 +1687,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     setInviterCheck({ candidate: trimmed, checking: true, valid: null, reason: null });
 
     const timer = setTimeout(() => {
-      void readPremium(sdk, "checkInviter", [context.vaultAddress, context.userAddress as Address, trimmed as Address])
+      const currentSdk = live.current.sdk;
+      const currentOwner = currentSdk.context.userAddress;
+      if (!currentOwner) return;
+      void readPremium(currentSdk, "checkInviter", [currentSdk.context.vaultAddress, currentOwner as Address, trimmed as Address])
         .then((res) => {
           if (!mountedRef.current || scopeKeyRef.current !== capturedScope || inviterSeqRef.current !== seq) {
             return;
@@ -1669,10 +1727,16 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       inviterSeqRef.current += 1;
     };
   }, [
-    context,
+    context.chainId,
+    hasSnapshotForInviter,
+    inviterBindingFinalized,
     inviterInput,
-    sdk,
-    snapshot,
+    inviterReaderAddr,
+    inviterReferralEnabled,
+    inviterRetrySeq,
+    inviterRootAddr,
+    inviterUserAddr,
+    inviterVaultAddr,
     usingPreviewData,
   ]);
 
@@ -1899,23 +1963,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       ? t("badges.curveStage")
       : t("badges.phaseUnknown");
 
-  const claimablePrincipalIds = useMemo(
-    () =>
-      active.tickets
-        .filter((item) => item.unclaimedPrincipal > 0n)
-        .map((item) => item.id)
-        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-    [active.tickets],
-  );
-
-  const claimableDividendIds = useMemo(
-    () =>
-      active.tickets
-        .filter((item) => item.dividendPending > 0n)
-        .map((item) => item.id)
-        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-    [active.tickets],
-  );
+  const claimablePrincipalIds = active.claimablePrincipalIds;
+  const claimableDividendIds = active.claimableDividendIds;
 
   const setStakeByPercent = useCallback(
     (pct: number) => {
@@ -2151,9 +2200,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           (!["buyback", "trigger"].includes(injectTarget) || snap.config.buybackFundBps > 0);
         if (action === "claimReferral") return snap.userReferralPending > 0n &&
           (snap.userReferralCanClaimNow || snap.userReferralBuySpend > 0n);
-        const ids = action === "claimPrincipal" ? claimablePrincipalIds : claimableDividendIds;
-        const now = snap.tickets.filter(item => (action === "claimPrincipal" ? item.unclaimedPrincipal : item.dividendPending) > 0n);
-        return now.length === ids.length && now.every(item => ids.includes(item.id));
+        const ids = (action === "claimPrincipal" ? claimablePrincipalIds : claimableDividendIds).slice(0, 50);
+        const now = (action === "claimPrincipal" ? snap.claimablePrincipalIds : snap.claimableDividendIds).slice(0, 50);
+        return ids.length > 0 && now.length === ids.length && now.every((id, idx) => id === ids[idx]);
       };
       if (!validate(latest)) throw new Error("PREMIUM_REVIEW");
       if (approval && !approval.isSynced(latest)) {
@@ -2269,10 +2318,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
     const fetchRedeemQuote = async (latestSnapshot: VaultSnapshot) => {
       const idsArg = useUnclaimedFirst
-        ? latestSnapshot.tickets
-            .filter((item) => item.unclaimedPrincipal > 0n)
-            .map((item) => item.id)
-            .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+        ? latestSnapshot.claimablePrincipalIds.slice(0, 50)
         : [];
       let oracleResp: V2PoolReservesOracleResponse;
       try {
@@ -2359,7 +2405,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           address: context.vaultAddress,
           abi: premiumVaultAbi,
           functionName: "claimPrincipal",
-          args: [claimablePrincipalIds],
+          args: [claimablePrincipalIds.slice(0, 50)],
         }),
     });
   }
@@ -2383,7 +2429,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           address: context.vaultAddress,
           abi: premiumVaultAbi,
           functionName: "claimDividends",
-          args: [claimableDividendIds],
+          args: [claimableDividendIds.slice(0, 50)],
         }),
     });
   }
@@ -3127,7 +3173,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                             {inviterCheck.checking ? (
                               <span>{t("stake.inviterChecking")}</span>
                             ) : inviterCheck.checkError ? (
-                              <span className="text-[#ffdaa4]">{t("stake.inviterCheckFailed")} <button type="button" className="underline" disabled={loadingReader} onClick={() => void loadData()}>{t("reader.retryBtn")}</button></span>
+                              <span className="text-[#ffdaa4]">{t("stake.inviterCheckFailed")} <button type="button" className="underline" disabled={inviterCheck.checking} onClick={() => setInviterRetrySeq((n) => n + 1)}>{t("reader.retryBtn")}</button></span>
                             ) : inviterCheck.valid === true ? (
                               <span className="text-[#a2f3d9]">{t("stake.inviterValid")}</span>
                             ) : inviterCheck.valid === false ? (
@@ -3325,7 +3371,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 ) : active.pagedTickets.map(ticket => {
                   const expanded = expandedId === ticket.id;
                   const id = ticket.id.toString();
-                  // Reader keeps a fully released position active until all claims are settled.
+                  // A ticket becomes settled as soon as its final release cycle is reached; unclaimed principal/dividends stay claimable.
                   const status = t(ticket.settled ? "tickets.statusSettled" : "tickets.statusActive");
                   const statusColor = ticket.settled ? "text-[#bbc3d8]" : "text-[#70e7ba]";
                   const days = t(context.chainId === 97 ? "silver.minute" : "silver.day", undefined, {

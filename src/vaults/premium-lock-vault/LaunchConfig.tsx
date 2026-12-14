@@ -1,46 +1,49 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Flame, Layers, Lock, Pause, Play, ShieldCheck, Users } from "lucide-react";
+import { Flame, Layers, Lock, Pause, Play, ShieldCheck, Users } from "lucide-react";
 import { parseUnits } from "viem";
 import type { VaultLaunchConfigComponentProps, VaultLaunchConfigSummaryItem } from "@/src/sdk";
 import { ZERO_ADDRESS, isValidAddress } from "@/src/sdk";
 import { Alert, StatusBadge } from "@/src/ui";
 
 const BPS_TOTAL = 10_000;
-const FIXED_REFERRAL_GEN1_BPS = 1_000; // Fixed 10%
-const FIXED_REFERRAL_GEN2_BPS = 500; // Fixed 5%
+const MAX_REFERRAL_BPS = 5_000; // 50% max per tier & combined (matches PremiumConfig.sol)
+const DEFAULT_REFERRAL_GEN1_PCT = "10";
+const DEFAULT_REFERRAL_GEN2_PCT = "5";
+const MIN_STAKE_TOKENS = 1_000n;
+const MIN_STAKE_WEI = MIN_STAKE_TOKENS * 10n ** 18n;
 // Reserved uint160 value in PremiumConfig.normalize. Only used to reject form input.
 const DEAD_INVITER = 0xDEADn;
 const MAX_UINT256 = (1n << 256n) - 1n;
 
-// Shared Silver String Vault palette & surfaces aligned 1:1 with Component.tsx
+// Shared Silver String Vault palette & high-contrast readable surfaces
 const vaultInk = {
   stake: "text-[#86d4ff]",
   floor: "text-[#ffd18b]",
   dividend: "text-[#70e7ba]",
   referral: "text-[#e3c9ff]",
   buyback: "text-[#b6c7ff]",
-  label: "text-[#abb6ce]",
-  unit: "text-[#b3bfd9]",
+  label: "text-[#c7d3eb]",
+  unit: "text-[#cbd6ec]",
 } as const;
 
 const glassSection =
-  "relative min-w-0 overflow-hidden rounded-xl border border-white/[0.18] bg-[linear-gradient(128deg,rgba(26,30,51,0.46),rgba(8,10,24,0.42)_58%,rgba(15,18,36,0.46))] shadow-[inset_0_1px_1px_#ffffff2e,0_10px_28px_#02030c44] backdrop-blur-xl backdrop-saturate-125";
+  "relative min-w-0 overflow-hidden rounded-xl border border-white/[0.22] bg-[linear-gradient(135deg,rgba(18,22,40,0.88),rgba(8,10,22,0.88)_60%,rgba(14,17,34,0.88))] shadow-[inset_0_1px_1px_rgba(255,255,255,0.16),0_12px_32px_rgba(2,3,12,0.62)] backdrop-blur-xl";
 const subPanel =
-  "min-w-0 rounded-xl border border-white/[0.12] bg-[#070917]/62 backdrop-blur-md";
+  "min-w-0 rounded-xl border border-white/[0.16] bg-[#060814]/92";
 const fieldShell =
-  "flex items-center gap-2 rounded-xl border border-white/[0.16] bg-[#070918]/78 px-3 py-2 transition focus-within:border-[#d6ceff]/75 focus-within:bg-[#0b0e22]/90 focus-within:shadow-[0_0_0_2px_rgba(214,206,255,0.16)]";
+  "flex items-center gap-2 rounded-xl border border-white/[0.26] bg-[#04060f] px-3 py-2 transition focus-within:border-[#e6e0ff] focus-within:bg-[#080b1b] focus-within:shadow-[0_0_0_2px_rgba(227,201,255,0.22)]";
 const fieldShellInvalid =
-  "flex items-center gap-2 rounded-xl border border-rose-400/65 bg-[#1a0912]/82 px-3 py-2 transition focus-within:border-rose-400 focus-within:shadow-[0_0_0_2px_rgba(251,113,133,0.18)]";
+  "flex items-center gap-2 rounded-xl border border-rose-400/80 bg-[#1a0912] px-3 py-2 transition focus-within:border-rose-300 focus-within:shadow-[0_0_0_2px_rgba(251,113,133,0.24)]";
 const rawInput =
-  "w-full min-w-0 bg-transparent text-sm font-semibold tabular-nums text-[#f8f9ff] outline-none placeholder:font-normal placeholder:text-[#74809c]";
+  "w-full min-w-0 bg-transparent text-[15px] font-semibold tabular-nums text-white outline-none placeholder:font-normal placeholder:text-[#8390ae]";
 const toggleOffBtn =
-  "inline-flex h-7 items-center justify-center rounded-full border border-white/[0.18] bg-white/[0.06] px-3 text-xs font-medium text-[#cfd6ea] transition hover:border-[#d6ceff]/50 hover:bg-white/[0.12] hover:text-white";
+  "inline-flex h-8 items-center justify-center rounded-full border border-white/[0.24] bg-white/[0.08] px-3.5 text-xs font-semibold text-[#e2e8f8] transition hover:border-[#e3c9ff]/60 hover:bg-white/[0.15] hover:text-white";
 const toggleOnBtn =
-  "inline-flex h-7 items-center justify-center rounded-full border border-white/65 bg-[linear-gradient(#fcfdff,#dfe3ef_52%,#b5bcd3)] px-3 text-xs font-semibold text-[#141829] shadow-[inset_0_1px_1px_#ffffffee,0_3px_12px_#d4d7ff36] transition hover:brightness-105";
+  "inline-flex h-8 items-center justify-center rounded-full border border-white/80 bg-[linear-gradient(#ffffff,#e4e8f4_52%,#c1c8dd)] px-3.5 text-xs font-semibold text-[#111526] shadow-[inset_0_1px_1px_#ffffff,0_3px_12px_rgba(212,215,255,0.34)] transition hover:brightness-105";
 const railTrack =
-  "h-2 w-full overflow-hidden rounded-full bg-white/15 shadow-[inset_0_0_0_1px_#ffffff1c]";
+  "relative h-2.5 w-full overflow-hidden rounded-full bg-white/[0.16] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)]";
 
 function formatMsg(
   messages: Record<string, string>,
@@ -74,14 +77,14 @@ function parseUint16Int(raw: string): number | null {
   return val;
 }
 
-/** Parse non-negative human token amount (up to 18 decimals) into uint256 wei string. */
-function parseTokenWei(raw: string): string | null {
+/** Parse human token amount (up to 18 decimals) into uint256 wei bigint. */
+function parseTokenWeiBigInt(raw: string): bigint | null {
   const trimmed = raw.trim();
   if (!trimmed || !/^\d+(?:\.\d{1,18})?$/.test(trimmed)) return null;
   try {
     const wei = parseUnits(trimmed, 18);
     if (wei < 0n || wei > MAX_UINT256) return null;
-    return wei.toString();
+    return wei;
   } catch {
     return null;
   }
@@ -104,7 +107,7 @@ function SilverMark() {
   );
 }
 
-// Matching Silver String ribbon backdrop (softened slightly for crisp form readability)
+// Restrained Silver String ribbon backdrop so form text always stays crisp and unmistakable
 function SilverLaunchCanvas({ playing }: { playing: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const veilRef = useRef<HTMLCanvasElement>(null);
@@ -123,7 +126,7 @@ function SilverLaunchCanvas({ playing }: { playing: boolean }) {
     if (!ctx || !ink || !glow) return;
 
     const { sin, cos, pow, PI, hypot } = Math;
-    const N = 140;
+    const N = 130;
     let W = 0;
     let H = 0;
     let ratio = 1;
@@ -145,15 +148,15 @@ function SilverLaunchCanvas({ playing }: { playing: boolean }) {
     };
 
     const ribbon = (time: number, layer: number, count: number, strength: number) => {
-      const t = time * 0.45 + layer * 2.7;
+      const t = time * 0.4 + layer * 2.7;
       const top = layer === 1;
       const spine = [];
       for (let i = 0; i <= N; i++) {
         const u = i / N;
         const k = 1 - u;
         const x = top ? -0.26 + 1.48 * u : -0.2 + 1.54 * u - 0.1 * sin(PI * u);
-        const a = sin(t * 1.12 - u * 5.8);
-        const b = cos(t * 0.78 - u * 3.8);
+        const a = sin(t * 1.1 - u * 5.6);
+        const b = cos(t * 0.76 - u * 3.6);
         const y = top
           ? -0.06 + 1.8 * k * k * u - 0.68 * k * u * u - 0.38 * u * u * u + 0.05 * a + 0.025 * b
           : 1.15 * k * k * k + 0.34 * 3 * k * k * u + 1.95 * 3 * k * u * u - 1.38 * u * u * u + 0.075 * a + 0.05 * b + (layer === 2 ? 0.14 : 0);
@@ -182,14 +185,14 @@ function SilverLaunchCanvas({ playing }: { playing: boolean }) {
           const band = cos(10.1 * p - t * 1.6 + v * 1.8 + sin(v * 3.0 + 2 * p) + layer);
           const sh = pow(0.5 + 0.5 * band, 8);
           const flash = pow(0.5 + 0.5 * cos(16 * p - t * 2.1 + 2 * v + sin(v * 3 + t * 0.5)), 16);
-          const base = 0.14 + 0.16 * (0.5 + 0.5 * cos(6 * p - 3 * v + t)) + 0.45 * sh + 0.14 * flash;
-          const hi = Math.min(1, sh + 0.72 * flash + glint * 0.18);
-          const r = Math.round(150 + 105 * hi);
-          const green = Math.round(138 + 117 * hi);
+          const base = 0.12 + 0.14 * (0.5 + 0.5 * cos(6 * p - 3 * v + t)) + 0.4 * sh + 0.12 * flash;
+          const hi = Math.min(1, sh + 0.65 * flash + glint * 0.15);
+          const r = Math.round(145 + 100 * hi);
+          const green = Math.round(135 + 110 * hi);
           g.addColorStop(p, `rgba(${r},${green},255,${Math.min(1, base * power)})`);
         }
         ink.strokeStyle = g;
-        ink.lineWidth = (0.84 + 0.12 * rand + (j % 17 === 2 ? 0.34 : 0)) * Math.max(0.84, H / 1120);
+        ink.lineWidth = (0.8 + 0.12 * rand) * Math.max(0.84, H / 1120);
         ink.beginPath();
         for (let i = 0; i <= N; i++) {
           const c = spine[i];
@@ -210,27 +213,27 @@ function SilverLaunchCanvas({ playing }: { playing: boolean }) {
       ctx.globalCompositeOperation = "source-over";
       ctx.fillStyle = "#06050c";
       ctx.fillRect(0, 0, W, H);
-      aura(0.08, 0.14, 0.62, 0.52, "66,47,105", 0.38);
-      aura(0.78, 0.88, 0.58, 0.62, "51,34,87", 0.42);
-      aura(0.95, 0.18, 0.46, 0.85, "60,51,106", 0.22);
+      aura(0.08, 0.14, 0.6, 0.5, "66,47,105", 0.32);
+      aura(0.78, 0.88, 0.56, 0.6, "51,34,87", 0.34);
+      aura(0.95, 0.18, 0.44, 0.82, "60,51,106", 0.18);
       ink.clearRect(0, 0, W, H);
       ink.globalCompositeOperation = "lighter";
-      ribbon(time, 1, 64, 0.44);
-      ribbon(time, 2, 42, 0.2);
-      ribbon(time, 0, 106, 0.72);
+      ribbon(time, 1, 56, 0.34);
+      ribbon(time, 2, 36, 0.16);
+      ribbon(time, 0, 92, 0.54);
       ctx.globalCompositeOperation = "lighter";
       glow.clearRect(0, 0, bloom.width, bloom.height);
       glow.drawImage(veil, 0, 0, bloom.width, bloom.height);
-      ctx.globalAlpha = 0.28;
+      ctx.globalAlpha = 0.22;
       ctx.drawImage(bloom, 0, 0, W, H);
       glow.filter = `blur(${Math.max(0.7, H * 0.0036)}px)`;
       glow.globalCompositeOperation = "copy";
       glow.drawImage(bloom, 0, 0);
       glow.globalCompositeOperation = "source-over";
       glow.filter = "none";
-      ctx.globalAlpha = 0.58;
+      ctx.globalAlpha = 0.42;
       ctx.drawImage(bloom, 0, 0, W, H);
-      ctx.globalAlpha = 0.88;
+      ctx.globalAlpha = 0.72;
       ctx.filter = "none";
       ctx.drawImage(veil, 0, 0);
       ctx.globalAlpha = 1;
@@ -323,7 +326,7 @@ function AllocationDonutChart({
   centerLabel: string;
 }) {
   const size = 172;
-  const strokeWidth = 14;
+  const strokeWidth = 15;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const denom = Math.max(totalBps, BPS_TOTAL);
@@ -355,7 +358,7 @@ function AllocationDonutChart({
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke="rgba(255,255,255,0.11)"
+          stroke="rgba(255,255,255,0.14)"
           strokeWidth={strokeWidth}
         />
         <circle
@@ -363,7 +366,7 @@ function AllocationDonutChart({
           cy={size / 2}
           r={radius - strokeWidth / 2 - 5}
           fill="none"
-          stroke="rgba(255,255,255,0.08)"
+          stroke="rgba(255,255,255,0.10)"
           strokeWidth={1}
         />
         {arcs.map((arc) => (
@@ -380,17 +383,17 @@ function AllocationDonutChart({
             strokeDashoffset={arc.offset}
             style={{
               filter: `drop-shadow(0 0 6px ${arc.glow})`,
-              transition: "stroke-dasharray 260ms ease, stroke-dashoffset 260ms ease",
+              transition: "stroke-dasharray 220ms ease, stroke-dashoffset 220ms ease",
             }}
           />
         ))}
       </svg>
 
       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-        <span className="text-[11px] font-medium text-[#abb6ce]">{centerLabel}</span>
+        <span className="text-xs font-medium text-[#c7d3eb]">{centerLabel}</span>
         <span
           className={`mt-0.5 text-2xl font-bold leading-none tracking-tight tabular-nums ${
-            isExact100 ? "text-[#f9f8ff]" : "text-rose-300"
+            isExact100 ? "text-white" : "text-rose-300"
           }`}
         >
           {formatBpsPercent(totalBps)}
@@ -424,6 +427,8 @@ export default function PremiumLockVaultLaunchConfig({
   const [buyInterval, setBuyInterval] = useState("60");
   const [purchaseReservePct, setPurchaseReservePct] = useState("10");
 
+  const [referralGen1Pct, setReferralGen1Pct] = useState(DEFAULT_REFERRAL_GEN1_PCT);
+  const [referralGen2Pct, setReferralGen2Pct] = useState(DEFAULT_REFERRAL_GEN2_PCT);
   const [rootInviter, setRootInviter] = useState("");
 
   useEffect(() => {
@@ -483,11 +488,12 @@ export default function PremiumLockVaultLaunchConfig({
       errors.push(t("launchConfig.errors.premiumExtra"));
     }
 
-    const minStakeWei = parseTokenWei(minStake);
-    if (minStakeWei === null) {
+    const minStakeWeiBig = parseTokenWeiBigInt(minStake);
+    if (minStakeWeiBig === null || minStakeWeiBig < MIN_STAKE_WEI) {
       fieldInvalid.minStakePrincipal = true;
       errors.push(t("launchConfig.errors.minStake"));
     }
+    const minStakeWei = minStakeWeiBig !== null ? minStakeWeiBig.toString() : null;
 
     const buybackEnabled = (buybackBps ?? 0) > 0;
     let resolvedBuyInterval = 0;
@@ -511,10 +517,31 @@ export default function PremiumLockVaultLaunchConfig({
     }
 
     const referralEnabled = (referralBps ?? 0) > 0;
-    const resolvedGen1Bps = referralEnabled ? FIXED_REFERRAL_GEN1_BPS : 0;
-    const resolvedGen2Bps = referralEnabled ? FIXED_REFERRAL_GEN2_BPS : 0;
+    const parsedGen1Bps = parsePercentToBps(referralGen1Pct);
+    const parsedGen2Bps = parsePercentToBps(referralGen2Pct);
+    let resolvedGen1Bps = 0;
+    let resolvedGen2Bps = 0;
+    const referralRateSumBps = referralEnabled ? (parsedGen1Bps ?? 0) + (parsedGen2Bps ?? 0) : 0;
     let resolvedRootInviter: string = ZERO_ADDRESS;
     if (referralEnabled) {
+      const gen1Bad = parsedGen1Bps === null || parsedGen1Bps < 0 || parsedGen1Bps > MAX_REFERRAL_BPS;
+      const gen2Bad = parsedGen2Bps === null || parsedGen2Bps < 0 || parsedGen2Bps > MAX_REFERRAL_BPS;
+      if (gen1Bad || gen2Bad) {
+        if (gen1Bad) fieldInvalid.referralGen1Bps = true;
+        if (gen2Bad) fieldInvalid.referralGen2Bps = true;
+        errors.push(t("launchConfig.errors.referralRates"));
+      } else {
+        const sumBps = parsedGen1Bps + parsedGen2Bps;
+        if (sumBps <= 0 || sumBps > MAX_REFERRAL_BPS) {
+          fieldInvalid.referralGen1Bps = true;
+          fieldInvalid.referralGen2Bps = true;
+          errors.push(t("launchConfig.errors.referralSum"));
+        } else {
+          resolvedGen1Bps = parsedGen1Bps;
+          resolvedGen2Bps = parsedGen2Bps;
+        }
+      }
+
       const trimmedRoot = rootInviter.trim();
       const inviterId = isValidAddress(trimmedRoot) ? BigInt(trimmedRoot) : null;
       if (inviterId === null || inviterId === 0n || inviterId === DEAD_INVITER) {
@@ -543,6 +570,7 @@ export default function PremiumLockVaultLaunchConfig({
         totalBps,
         buybackEnabled,
         referralEnabled,
+        referralRateSumBps,
         floorBps: floorBps ?? 0,
         dividendBps: dividendBps ?? 0,
         buybackBps: buybackBps ?? 0,
@@ -583,10 +611,7 @@ export default function PremiumLockVaultLaunchConfig({
       },
       {
         label: t("launchConfig.summary.minStake"),
-        value:
-          minStakeWei === "0"
-            ? t("launchConfig.summary.unlimited")
-            : `${minStake.trim()} ${tokenLabel}`,
+        value: `${minStake.trim()} ${tokenLabel}`,
       },
       {
         label: t("launchConfig.summary.buyback"),
@@ -622,6 +647,7 @@ export default function PremiumLockVaultLaunchConfig({
       totalBps,
       buybackEnabled,
       referralEnabled,
+      referralRateSumBps,
       floorBps,
       dividendBps,
       buybackBps,
@@ -640,6 +666,8 @@ export default function PremiumLockVaultLaunchConfig({
     minStake,
     premiumPct,
     purchaseReservePct,
+    referralGen1Pct,
+    referralGen2Pct,
     referralPct,
     rootInviter,
     t,
@@ -685,7 +713,11 @@ export default function PremiumLockVaultLaunchConfig({
       setFloorPct(formatBpsToInput(evaluation.floorBps - takeFloor));
       setDividendPct(formatBpsToInput(evaluation.dividendBps - takeDividend));
       setReferralPct(formatBpsToInput(evaluation.referralBps - takeRef));
-      if (takeRef > 0 && takeRef === evaluation.referralBps) setRootInviter("");
+      if (takeRef > 0 && takeRef === evaluation.referralBps) {
+        setRootInviter("");
+        setReferralGen1Pct("0");
+        setReferralGen2Pct("0");
+      }
       setBuybackPct(formatBpsToInput(allocated > 0 ? allocated : 1500));
       setBuyInterval("60");
       setPurchaseReservePct("10");
@@ -697,6 +729,8 @@ export default function PremiumLockVaultLaunchConfig({
       const nextFloor = Math.min(BPS_TOTAL, evaluation.floorBps + evaluation.referralBps);
       setFloorPct(formatBpsToInput(nextFloor));
       setReferralPct("0");
+      setReferralGen1Pct("0");
+      setReferralGen2Pct("0");
       setRootInviter("");
     } else {
       let need = 500;
@@ -711,6 +745,10 @@ export default function PremiumLockVaultLaunchConfig({
       setDividendPct(formatBpsToInput(evaluation.dividendBps - takeDividend));
       setBuybackPct(formatBpsToInput(evaluation.buybackBps - takeBuyback));
       setReferralPct(formatBpsToInput(allocated > 0 ? allocated : 500));
+      if ((parsePercentToBps(referralGen1Pct) ?? 0) === 0 && (parsePercentToBps(referralGen2Pct) ?? 0) === 0) {
+        setReferralGen1Pct(DEFAULT_REFERRAL_GEN1_PCT);
+        setReferralGen2Pct(DEFAULT_REFERRAL_GEN2_PCT);
+      }
     }
   };
 
@@ -735,6 +773,20 @@ export default function PremiumLockVaultLaunchConfig({
     setter(formatBpsToInput(Math.min(parsed, maxBps)));
   };
 
+  const clampReferralRateInput = (raw: string, setter: (v: string) => void) => {
+    const trimmed = raw.trim();
+    if (trimmed === "" || /^\d+\.$/.test(trimmed)) {
+      setter(raw);
+      return;
+    }
+    const parsed = parsePercentToBps(trimmed);
+    if (parsed === null) {
+      setter(raw);
+      return;
+    }
+    setter(parsed > MAX_REFERRAL_BPS ? formatBpsToInput(MAX_REFERRAL_BPS) : raw);
+  };
+
   const dailyReleaseText =
     evaluation.lockDaysInt >= 3
       ? `${(100 / evaluation.lockDaysInt).toFixed(2)}%`
@@ -755,7 +807,7 @@ export default function PremiumLockVaultLaunchConfig({
       bps: evaluation.floorBps,
       invalid: Boolean(evaluation.fieldInvalid.floorFundBps || evaluation.fieldInvalid.totalBps),
       color: "#ffd18b",
-      glow: "rgba(255, 209, 139, 0.38)",
+      glow: "rgba(255, 209, 139, 0.45)",
       accentText: vaultInk.floor,
       placeholder: "65",
     },
@@ -771,7 +823,7 @@ export default function PremiumLockVaultLaunchConfig({
       bps: evaluation.dividendBps,
       invalid: Boolean(evaluation.fieldInvalid.dividendFundBps || evaluation.fieldInvalid.totalBps),
       color: "#70e7ba",
-      glow: "rgba(112, 231, 186, 0.36)",
+      glow: "rgba(112, 231, 186, 0.42)",
       accentText: vaultInk.dividend,
       placeholder: "30",
     },
@@ -787,7 +839,7 @@ export default function PremiumLockVaultLaunchConfig({
       bps: evaluation.buybackBps,
       invalid: Boolean(evaluation.fieldInvalid.buybackFundBps || evaluation.fieldInvalid.totalBps),
       color: "#b6c7ff",
-      glow: "rgba(182, 199, 255, 0.38)",
+      glow: "rgba(182, 199, 255, 0.45)",
       accentText: vaultInk.buyback,
       placeholder: "0",
     },
@@ -797,16 +849,30 @@ export default function PremiumLockVaultLaunchConfig({
       value: referralPct,
       otherBps: evaluation.floorBps + evaluation.dividendBps + evaluation.buybackBps,
       onInputChange: (v: string) =>
-        clampPoolInput(v, evaluation.floorBps + evaluation.dividendBps + evaluation.buybackBps, setReferralPct),
+        clampPoolInput(v, evaluation.floorBps + evaluation.dividendBps + evaluation.buybackBps, (next) => {
+          setReferralPct(next);
+          if ((parsePercentToBps(next) ?? 0) > 0 && (parsePercentToBps(referralGen1Pct) ?? 0) === 0 && (parsePercentToBps(referralGen2Pct) ?? 0) === 0) {
+            setReferralGen1Pct(DEFAULT_REFERRAL_GEN1_PCT);
+            setReferralGen2Pct(DEFAULT_REFERRAL_GEN2_PCT);
+          }
+        }),
       onSliderChange: (v: string) =>
         clampPoolSlider(v, evaluation.floorBps + evaluation.dividendBps + evaluation.buybackBps, (next) => {
           setReferralPct(next);
-          if (parsePercentToBps(next) === 0) setRootInviter("");
+          const nextBps = parsePercentToBps(next) ?? 0;
+          if (nextBps === 0) {
+            setRootInviter("");
+            setReferralGen1Pct("0");
+            setReferralGen2Pct("0");
+          } else if ((parsePercentToBps(referralGen1Pct) ?? 0) === 0 && (parsePercentToBps(referralGen2Pct) ?? 0) === 0) {
+            setReferralGen1Pct(DEFAULT_REFERRAL_GEN1_PCT);
+            setReferralGen2Pct(DEFAULT_REFERRAL_GEN2_PCT);
+          }
         }),
       bps: evaluation.referralBps,
       invalid: Boolean(evaluation.fieldInvalid.referralFundBps || evaluation.fieldInvalid.totalBps),
       color: "#e3c9ff",
-      glow: "rgba(227, 201, 255, 0.38)",
+      glow: "rgba(227, 201, 255, 0.45)",
       accentText: vaultInk.referral,
       placeholder: "5",
     },
@@ -820,9 +886,16 @@ export default function PremiumLockVaultLaunchConfig({
     glow: row.glow,
   }));
 
+  const referralCapOk =
+    !evaluation.referralEnabled ||
+    (evaluation.referralRateSumBps > 0 &&
+      evaluation.referralRateSumBps <= MAX_REFERRAL_BPS &&
+      !evaluation.fieldInvalid.referralGen1Bps &&
+      !evaluation.fieldInvalid.referralGen2Bps);
+
   return (
     <div
-      className="relative isolate w-full overflow-hidden rounded-2xl border border-white/[0.16] bg-[#06050c] p-3.5 text-[#eef0fb] shadow-[0_20px_56px_rgba(2,3,12,0.58)] sm:p-5"
+      className="relative isolate w-full overflow-hidden rounded-2xl border border-white/[0.2] bg-[#06050c] p-3.5 text-[#f4f6ff] shadow-[0_20px_56px_rgba(2,3,12,0.65)] sm:p-5"
       data-flap-launch-config="true"
     >
       <SilverLaunchCanvas playing={playing} />
@@ -833,14 +906,14 @@ export default function PremiumLockVaultLaunchConfig({
           <div className="p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex min-w-0 items-start gap-3">
-                <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.18] bg-white/[0.06] p-1.5 shadow-[inset_0_1px_1px_#ffffff2b]">
+                <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.24] bg-white/[0.08] p-1.5 shadow-[inset_0_1px_1px_#ffffff36]">
                   <SilverMark />
                 </span>
                 <div className="min-w-0 space-y-1">
-                  <h2 className="text-base font-semibold tracking-tight text-[#f9f8ff] [text-shadow:0_1px_10px_#08091a] sm:text-lg">
+                  <h2 className="text-base font-semibold tracking-tight text-white sm:text-lg">
                     {t("launchConfig.title")}
                   </h2>
-                  <p className="max-w-2xl text-xs leading-5 text-[#abb6ce] sm:text-sm">
+                  <p className="max-w-2xl text-xs leading-5 text-[#cdd7ee] sm:text-sm">
                     {t("launchConfig.description")}
                   </p>
                 </div>
@@ -853,7 +926,7 @@ export default function PremiumLockVaultLaunchConfig({
                   type="button"
                   onClick={() => setPlaying((p) => !p)}
                   aria-label={playing ? "Pause backdrop motion" : "Play backdrop motion"}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/[0.16] bg-white/[0.06] text-[#d6dcfa] transition hover:border-white/40 hover:bg-white/[0.12] hover:text-white"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/[0.22] bg-white/[0.08] text-[#e6ecff] transition hover:border-white/50 hover:bg-white/[0.16] hover:text-white"
                 >
                   {playing ? <Pause className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
                 </button>
@@ -862,21 +935,26 @@ export default function PremiumLockVaultLaunchConfig({
           </div>
         </section>
 
-        {/* Section 1: 4-Pool Revenue Split (Live Silver Donut + Rail Sliders) */}
+        {/* Section 1: 4-Pool Revenue Split (Live Silver Donut + Tactile Draggable Rail Sliders) */}
         <section className={glassSection}>
           <div className="space-y-4 p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Layers className={`h-4 w-4 ${vaultInk.floor}`} aria-hidden="true" />
-                <h3 className="text-[15px] font-semibold tracking-wide text-[#f7f5ff]">
-                  {t("launchConfig.sections.allocation.title")}
-                </h3>
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <Layers className={`h-4 w-4 shrink-0 ${vaultInk.floor}`} aria-hidden="true" />
+                  <h3 className="text-[15px] font-semibold tracking-wide text-white sm:text-base">
+                    {t("launchConfig.sections.allocation.title")}
+                  </h3>
+                </div>
+                <p className="text-xs text-[#c7d3eb]">
+                  {t("launchConfig.sections.allocation.hint")}
+                </p>
               </div>
               <span
-                className={`inline-flex items-center rounded-full border px-3 py-0.5 text-xs font-semibold tabular-nums ${
+                className={`inline-flex shrink-0 items-center rounded-full border px-3 py-1 text-xs font-semibold tabular-nums ${
                   evaluation.totalBps === BPS_TOTAL
-                    ? "border-[#70e7ba]/40 bg-[#70e7ba]/12 text-[#70e7ba]"
-                    : "border-rose-400/50 bg-rose-500/14 text-rose-200"
+                    ? "border-[#70e7ba]/50 bg-[#70e7ba]/16 text-[#8cf2cb]"
+                    : "border-rose-400/60 bg-rose-500/20 text-rose-200"
                 }`}
               >
                 {t("launchConfig.sections.allocation.totalLabel", {
@@ -895,24 +973,24 @@ export default function PremiumLockVaultLaunchConfig({
                 />
               </div>
 
-              {/* Right: 4 Pool Progress Bars + Sliders + Direct Numeric Inputs */}
+              {/* Right: 4 Pool Progress Bars with Visible Draggable Knobs + Numeric Inputs */}
               <div className="space-y-2.5">
                 {poolRows.map((pool) => {
                   const sliderPct = Math.min(100, Math.max(0, Math.round(pool.bps / 100)));
                   const barPct = Math.min(100, Math.max(0, pool.bps / 100));
                   return (
-                    <div key={pool.key} className={`${subPanel} px-3.5 py-2.5`}>
+                    <div key={pool.key} className={`${subPanel} px-3.5 py-3`}>
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
                           <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            className="h-3 w-3 shrink-0 rounded-full border border-white/60"
                             style={{
                               backgroundColor: pool.color,
-                              boxShadow: `0 0 8px ${pool.glow}`,
+                              boxShadow: `0 0 10px ${pool.glow}`,
                             }}
                             aria-hidden="true"
                           />
-                          <span className="truncate text-xs font-semibold text-[#f1f3ff]">
+                          <span className="truncate text-[13px] font-semibold text-white">
                             {pool.label}
                           </span>
                         </div>
@@ -932,6 +1010,8 @@ export default function PremiumLockVaultLaunchConfig({
                               // Wait for the complete percentage, including fractional values like 0.5.
                               if (pool.key === "referralFundBps" && parsePercentToBps(e.target.value) === 0) {
                                 setRootInviter("");
+                                setReferralGen1Pct("0");
+                                setReferralGen2Pct("0");
                               }
                             }}
                             placeholder={pool.placeholder}
@@ -945,20 +1025,40 @@ export default function PremiumLockVaultLaunchConfig({
                         </div>
                       </div>
 
-                      {/* Visual Silver Rail Progress Bar + Interactive Range Slider */}
-                      <div className="relative mt-2 flex h-4 items-center">
+                      {/* Interactive Slider Rail with High-Visibility Draggable Thumb Knob */}
+                      <div className="group/slider relative mt-3 flex h-6 items-center px-2">
                         <div className={railTrack}>
+                          {/* Subtle 25/50/75% guide ticks */}
+                          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-1/4 w-px bg-white/15" />
+                          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-white/15" />
+                          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-3/4 w-px bg-white/15" />
                           <div
-                            className="h-full rounded-full transition-[width] duration-150"
+                            className="h-full rounded-full transition-[width] duration-100"
                             style={{
                               width: `${barPct}%`,
                               backgroundColor: pool.color,
                               backgroundImage:
-                                "linear-gradient(93deg, rgba(11,16,44,0.28), transparent 72%, rgba(255,255,255,0.34))",
-                              boxShadow: barPct > 0 ? `0 0 10px ${pool.glow}` : "none",
+                                "linear-gradient(93deg, rgba(11,16,44,0.22), transparent 68%, rgba(255,255,255,0.42))",
+                              boxShadow: barPct > 0 ? `0 0 12px ${pool.glow}` : "none",
                             }}
                           />
                         </div>
+
+                        {/* Visible Draggable Thumb Handle */}
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-1/2 flex h-[18px] w-[18px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-[#0b0e1f] transition-transform duration-100 group-hover/slider:scale-115 group-focus-within/slider:scale-120"
+                          style={{
+                            left: `calc(8px + (100% - 16px) * ${barPct / 100})`,
+                            boxShadow: `0 0 0 3px rgba(255,255,255,0.14), 0 0 12px ${pool.glow}`,
+                          }}
+                        >
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: pool.color }}
+                          />
+                        </span>
+
                         <input
                           type="range"
                           min={0}
@@ -967,7 +1067,7 @@ export default function PremiumLockVaultLaunchConfig({
                           value={sliderPct}
                           aria-label={`${pool.label} slider`}
                           onChange={(e) => pool.onSliderChange(e.target.value)}
-                          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                          className="absolute inset-0 h-full w-full cursor-grab opacity-0 active:cursor-grabbing"
                         />
                       </div>
                     </div>
@@ -978,12 +1078,12 @@ export default function PremiumLockVaultLaunchConfig({
           </div>
         </section>
 
-        {/* Section 2: Core Lock-up, Premium & Minimum Stake */}
+        {/* Section 2: Core Lock-up, Premium & Minimum Stake/Invite Threshold (>= 1,000) */}
         <section className={glassSection}>
           <div className="space-y-4 p-4 sm:p-5">
             <div className="flex items-center gap-2">
               <Lock className={`h-4 w-4 ${vaultInk.stake}`} aria-hidden="true" />
-              <h3 className="text-[15px] font-semibold tracking-wide text-[#f7f5ff]">
+              <h3 className="text-[15px] font-semibold tracking-wide text-white sm:text-base">
                 {t("launchConfig.sections.core.title")}
               </h3>
             </div>
@@ -993,10 +1093,10 @@ export default function PremiumLockVaultLaunchConfig({
               <div className="space-y-1.5">
                 <label className="block space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-[#dde2f5]">
+                    <span className="text-[13px] font-medium text-[#f3f6ff]">
                       {t("launchConfig.fields.lockDays.label")}
                     </span>
-                    <span className={`shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums ${vaultInk.stake}`}>
+                    <span className={`shrink-0 whitespace-nowrap text-xs font-semibold tabular-nums ${vaultInk.stake}`}>
                       {t("launchConfig.fields.lockDays.dailyRate", { rate: dailyReleaseText })}
                     </span>
                   </div>
@@ -1010,12 +1110,12 @@ export default function PremiumLockVaultLaunchConfig({
                       aria-invalid={Boolean(evaluation.fieldInvalid.lockDays)}
                       className={rawInput}
                     />
-                    <span className={`shrink-0 text-xs font-medium ${vaultInk.unit}`}>
+                    <span className={`shrink-0 text-xs font-semibold ${vaultInk.unit}`}>
                       {t("launchConfig.units.days")}
                     </span>
                   </div>
                 </label>
-                <p className="text-[11px] leading-4 text-[#abb6ce]">
+                <p className="text-xs leading-5 text-[#c7d3eb]">
                   {t("launchConfig.fields.lockDays.hint")}
                 </p>
               </div>
@@ -1024,10 +1124,10 @@ export default function PremiumLockVaultLaunchConfig({
               <div className="space-y-1.5">
                 <label className="block space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-[#dde2f5]">
+                    <span className="text-[13px] font-medium text-[#f3f6ff]">
                       {t("launchConfig.fields.premiumExtraBps.label")}
                     </span>
-                    <span className={`shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums ${vaultInk.floor}`}>
+                    <span className={`shrink-0 whitespace-nowrap text-xs font-semibold tabular-nums ${vaultInk.floor}`}>
                       {t("launchConfig.fields.premiumExtraBps.effective", { pct: totalPremiumText })}
                     </span>
                   </div>
@@ -1049,22 +1149,20 @@ export default function PremiumLockVaultLaunchConfig({
                     <span className={`shrink-0 text-xs font-semibold ${vaultInk.floor}`}>%</span>
                   </div>
                 </label>
-                <p className="text-[11px] leading-4 text-[#abb6ce]">
+                <p className="text-xs leading-5 text-[#c7d3eb]">
                   {t("launchConfig.fields.premiumExtraBps.hint")}
                 </p>
               </div>
 
-              {/* minStakePrincipal */}
+              {/* minStakePrincipal (>= 1,000) */}
               <div className="space-y-1.5">
                 <label className="block space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-[#dde2f5]">
+                    <span className="text-[13px] font-medium text-[#f3f6ff]">
                       {t("launchConfig.fields.minStakePrincipal.label")}
                     </span>
-                    <span className={`shrink-0 whitespace-nowrap text-[11px] ${vaultInk.unit}`}>
-                      {minStake.trim() === "0"
-                        ? t("launchConfig.summary.unlimited")
-                        : tokenLabel}
+                    <span className={`shrink-0 whitespace-nowrap text-xs font-medium ${vaultInk.unit}`}>
+                      ≥ 1,000 {tokenLabel}
                     </span>
                   </div>
                   <div
@@ -1082,12 +1180,12 @@ export default function PremiumLockVaultLaunchConfig({
                       aria-invalid={Boolean(evaluation.fieldInvalid.minStakePrincipal)}
                       className={rawInput}
                     />
-                    <span className={`shrink-0 text-xs font-medium ${vaultInk.unit}`}>
+                    <span className={`shrink-0 text-xs font-semibold ${vaultInk.unit}`}>
                       {tokenLabel}
                     </span>
                   </div>
                 </label>
-                <p className="text-[11px] leading-4 text-[#abb6ce]">
+                <p className="text-xs leading-5 text-[#c7d3eb]">
                   {t("launchConfig.fields.minStakePrincipal.hint")}
                 </p>
               </div>
@@ -1103,7 +1201,7 @@ export default function PremiumLockVaultLaunchConfig({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Flame className={`h-4 w-4 ${vaultInk.buyback}`} aria-hidden="true" />
-                  <h3 className="text-[15px] font-semibold tracking-wide text-[#f7f5ff]">
+                  <h3 className="text-[15px] font-semibold tracking-wide text-white sm:text-base">
                     {t("launchConfig.sections.buyback.title")}
                   </h3>
                 </div>
@@ -1121,18 +1219,18 @@ export default function PremiumLockVaultLaunchConfig({
               </div>
 
               {!evaluation.buybackEnabled ? (
-                <p className="rounded-xl border border-white/[0.1] bg-[#070917]/55 px-3 py-2 text-xs leading-5 text-[#abb6ce]">
+                <p className="rounded-xl border border-white/[0.14] bg-[#060814]/88 px-3.5 py-2.5 text-xs leading-5 text-[#d4ddf2]">
                   {t("launchConfig.sections.buyback.disabledHint")}
                 </p>
               ) : null}
 
               <div
-                className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${
-                  evaluation.buybackEnabled ? "" : "opacity-55"
+                className={`grid grid-cols-1 gap-3.5 sm:grid-cols-2 ${
+                  evaluation.buybackEnabled ? "" : "opacity-80"
                 }`}
               >
                 <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-[#dde2f5]">
+                  <span className="text-[13px] font-medium text-[#f3f6ff]">
                     {t("launchConfig.fields.buyIntervalSeconds.label")}
                   </span>
                   <div
@@ -1149,17 +1247,17 @@ export default function PremiumLockVaultLaunchConfig({
                       aria-invalid={Boolean(evaluation.fieldInvalid.buyIntervalSeconds)}
                       className={rawInput}
                     />
-                    <span className={`shrink-0 text-xs font-medium ${vaultInk.unit}`}>
+                    <span className={`shrink-0 text-xs font-semibold ${vaultInk.unit}`}>
                       {t("launchConfig.units.seconds")}
                     </span>
                   </div>
-                  <span className="block text-[11px] leading-4 text-[#abb6ce]">
+                  <span className="block text-xs leading-5 text-[#c7d3eb]">
                     {t("launchConfig.fields.buyIntervalSeconds.hint")}
                   </span>
                 </label>
 
                 <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-[#dde2f5]">
+                  <span className="text-[13px] font-medium text-[#f3f6ff]">
                     {t("launchConfig.fields.purchaseReserveBps.label")}
                   </span>
                   <div
@@ -1179,7 +1277,7 @@ export default function PremiumLockVaultLaunchConfig({
                     />
                     <span className={`shrink-0 text-xs font-semibold ${vaultInk.buyback}`}>%</span>
                   </div>
-                  <span className="block text-[11px] leading-4 text-[#abb6ce]">
+                  <span className="block text-xs leading-5 text-[#c7d3eb]">
                     {t("launchConfig.fields.purchaseReserveBps.hint")}
                   </span>
                 </label>
@@ -1187,71 +1285,107 @@ export default function PremiumLockVaultLaunchConfig({
             </div>
           </section>
 
-          {/* Two-Tier Referral Module (Fixed 10% / 5% Rates; Only Root Inviter Configurable) */}
+          {/* Two-Tier Referral Module (Editable Gen-1 & Gen-2 rates, each <= 50%, combined <= 50%) */}
           <section className={glassSection}>
             <div className="space-y-4 p-4 sm:p-5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Users className={`h-4 w-4 ${vaultInk.referral}`} aria-hidden="true" />
-                  <h3 className="text-[15px] font-semibold tracking-wide text-[#f7f5ff]">
+                  <h3 className="text-[15px] font-semibold tracking-wide text-white sm:text-base">
                     {t("launchConfig.sections.referral.title")}
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleToggleReferral}
-                  className={evaluation.referralEnabled ? toggleOnBtn : toggleOffBtn}
-                >
-                  {t(evaluation.referralEnabled ? "launchConfig.states.moduleOn" : "launchConfig.states.moduleOff")}
-                </button>
+                <div className="flex items-center gap-2">
+                  {evaluation.referralEnabled ? (
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums ${
+                        referralCapOk
+                          ? "border-[#e3c9ff]/40 bg-[#e3c9ff]/14 text-[#e9d5ff]"
+                          : "border-rose-400/60 bg-rose-500/20 text-rose-200"
+                      }`}
+                    >
+                      {t("launchConfig.sections.referral.capLabel", {
+                        sum: formatBpsPercent(evaluation.referralRateSumBps),
+                      })}
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={handleToggleReferral}
+                    className={evaluation.referralEnabled ? toggleOnBtn : toggleOffBtn}
+                  >
+                    {t(evaluation.referralEnabled ? "launchConfig.states.moduleOn" : "launchConfig.states.moduleOff")}
+                  </button>
+                </div>
               </div>
-
-              {/* Both rates follow the same pool switch. Neither can be changed independently. */}
-              <div className="grid grid-cols-2 gap-3">
-                {([
-                  ["referralGen1Bps", FIXED_REFERRAL_GEN1_BPS, "launchConfig.fields.referralGen1Bps.label"],
-                  ["referralGen2Bps", FIXED_REFERRAL_GEN2_BPS, "launchConfig.fields.referralGen2Bps.label"],
-                ] as const).map(([field, bps, label]) => (
-                  <label key={field} className="min-w-0 space-y-1.5">
-                    <span className="block text-xs font-medium text-[#dde2f5]">{t(label)}</span>
-                    <div className={`${fieldShell} relative !p-0`}>
-                      <select
-                        className={`w-full cursor-pointer appearance-none rounded-xl bg-transparent py-2 pl-3 pr-8 text-sm font-semibold outline-none ${vaultInk.referral}`}
-                        name={field}
-                        data-launch-config-unit="human"
-                        value={evaluation.referralEnabled ? bps / 100 : 0}
-                        onChange={(event) => {
-                          if ((event.target.value !== "0") !== evaluation.referralEnabled) handleToggleReferral();
-                        }}
-                      >
-                        <option className="bg-[#0d1022] text-[#f6f7ff]" value={bps / 100}>
-                          {formatBpsPercent(bps)}
-                        </option>
-                        <option className="bg-[#0d1022] text-[#f6f7ff]" value="0">
-                          {t("launchConfig.sections.referral.offChoice")}
-                        </option>
-                      </select>
-                      <ChevronDown
-                        className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[#abb6ce]"
-                        aria-hidden="true"
-                      />
-                    </div>
-                  </label>
-                ))}
-              </div>
-              <p className="text-xs leading-5 text-[#abb6ce]">
-                {t("launchConfig.sections.referral.linkedHint")}
-              </p>
 
               {!evaluation.referralEnabled ? (
-                <p className="rounded-xl border border-white/[0.1] bg-[#070917]/55 px-3 py-2 text-xs leading-5 text-[#abb6ce]">
+                <p className="rounded-xl border border-white/[0.14] bg-[#060814]/88 px-3.5 py-2.5 text-xs leading-5 text-[#d4ddf2]">
                   {t("launchConfig.sections.referral.disabledHint")}
                 </p>
               ) : null}
 
-              <div className={evaluation.referralEnabled ? "" : "opacity-55"}>
+              <div
+                className={`grid grid-cols-1 gap-3.5 sm:grid-cols-2 ${
+                  evaluation.referralEnabled ? "" : "opacity-80"
+                }`}
+              >
                 <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-[#dde2f5]">
+                  <span className="text-[13px] font-medium text-[#f3f6ff]">
+                    {t("launchConfig.fields.referralGen1Bps.label")}
+                  </span>
+                  <div
+                    className={
+                      evaluation.fieldInvalid.referralGen1Bps ? fieldShellInvalid : fieldShell
+                    }
+                  >
+                    <input
+                      name="referralGen1Bps"
+                      data-launch-config-unit="human"
+                      inputMode="decimal"
+                      value={referralGen1Pct}
+                      onChange={(e) => clampReferralRateInput(e.target.value, setReferralGen1Pct)}
+                      placeholder={DEFAULT_REFERRAL_GEN1_PCT}
+                      aria-invalid={Boolean(evaluation.fieldInvalid.referralGen1Bps)}
+                      className={rawInput}
+                    />
+                    <span className={`shrink-0 text-xs font-semibold ${vaultInk.referral}`}>%</span>
+                  </div>
+                  <span className="block text-xs leading-5 text-[#c7d3eb]">
+                    {t("launchConfig.fields.referralGen1Bps.hint")}
+                  </span>
+                </label>
+
+                <label className="block space-y-1.5">
+                  <span className="text-[13px] font-medium text-[#f3f6ff]">
+                    {t("launchConfig.fields.referralGen2Bps.label")}
+                  </span>
+                  <div
+                    className={
+                      evaluation.fieldInvalid.referralGen2Bps ? fieldShellInvalid : fieldShell
+                    }
+                  >
+                    <input
+                      name="referralGen2Bps"
+                      data-launch-config-unit="human"
+                      inputMode="decimal"
+                      value={referralGen2Pct}
+                      onChange={(e) => clampReferralRateInput(e.target.value, setReferralGen2Pct)}
+                      placeholder={DEFAULT_REFERRAL_GEN2_PCT}
+                      aria-invalid={Boolean(evaluation.fieldInvalid.referralGen2Bps)}
+                      className={rawInput}
+                    />
+                    <span className={`shrink-0 text-xs font-semibold ${vaultInk.referral}`}>%</span>
+                  </div>
+                  <span className="block text-xs leading-5 text-[#c7d3eb]">
+                    {t("launchConfig.fields.referralGen2Bps.hint")}
+                  </span>
+                </label>
+              </div>
+
+              <div className={evaluation.referralEnabled ? "" : "opacity-80"}>
+                <label className="block space-y-1.5">
+                  <span className="text-[13px] font-medium text-[#f3f6ff]">
                     {t("launchConfig.fields.rootInviter.label")}
                   </span>
                   <div
@@ -1266,7 +1400,7 @@ export default function PremiumLockVaultLaunchConfig({
                       onChange={(e) => setRootInviter(e.target.value)}
                       placeholder={t("launchConfig.fields.rootInviter.placeholder")}
                       aria-invalid={Boolean(evaluation.fieldInvalid.rootInviter)}
-                      className={`${rawInput} font-mono text-xs`}
+                      className={`${rawInput} font-mono text-[13px]`}
                     />
                   </div>
                 </label>
@@ -1281,18 +1415,18 @@ export default function PremiumLockVaultLaunchConfig({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <ShieldCheck className={`h-4 w-4 ${vaultInk.buyback}`} aria-hidden="true" />
-                <h3 className="text-[15px] font-semibold tracking-wide text-[#f7f5ff]">
+                <h3 className="text-[15px] font-semibold tracking-wide text-white sm:text-base">
                   {t("launchConfig.sections.policy.title")}
                 </h3>
               </div>
-              <div className="flex flex-wrap gap-1.5 text-[11px]">
-                <span className="rounded-full border border-white/[0.14] bg-white/[0.06] px-2.5 py-0.5 text-[#dce2f7]">
+              <div className="flex flex-wrap gap-1.5 text-xs">
+                <span className="rounded-full border border-white/[0.18] bg-white/[0.08] px-2.5 py-0.5 font-medium text-[#e9eefb]">
                   {t("launchConfig.sections.policy.vaultMin")}
                 </span>
-                <span className="rounded-full border border-white/[0.14] bg-white/[0.06] px-2.5 py-0.5 text-[#dce2f7]">
+                <span className="rounded-full border border-white/[0.18] bg-white/[0.08] px-2.5 py-0.5 font-medium text-[#e9eefb]">
                   {t("launchConfig.sections.policy.noNativeDividend")}
                 </span>
-                <span className="rounded-full border border-white/[0.14] bg-white/[0.06] px-2.5 py-0.5 text-[#dce2f7]">
+                <span className="rounded-full border border-white/[0.18] bg-white/[0.08] px-2.5 py-0.5 font-medium text-[#e9eefb]">
                   {t("launchConfig.sections.policy.taxVersion")}
                 </span>
               </div>
@@ -1310,9 +1444,9 @@ export default function PremiumLockVaultLaunchConfig({
               <div className="space-y-3">
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {evaluation.summary.map((item) => (
-                    <div key={item.label} className={`${subPanel} px-3 py-2`}>
-                      <div className="text-[11px] text-[#abb6ce]">{item.label}</div>
-                      <div className="mt-0.5 truncate text-xs font-semibold tabular-nums text-[#f9f8ff]">
+                    <div key={item.label} className={`${subPanel} px-3.5 py-2.5`}>
+                      <div className="text-xs text-[#c7d3eb]">{item.label}</div>
+                      <div className="mt-0.5 truncate text-[13px] font-semibold tabular-nums text-white">
                         {item.value}
                       </div>
                     </div>

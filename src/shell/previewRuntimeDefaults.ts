@@ -9,12 +9,6 @@ export interface PreviewRuntimeDefaults {
 }
 
 const previewRuntimeDefaults: Record<string, PreviewRuntimeDefaults> = {
-  "premium-lock-vault": {
-    chainId: 97,
-    factoryAddress: "0xe8101B68429Db65e4E47484d3AC7Fa3c68E88aAB",
-    tokenAddress: "0x594e119F9358600Af3FCF91fEA0Cf8a473DD7777",
-    vaultAddress: "0xe1D1087F789eeD4767234f8f0547695aE7F04F56",
-  },
   "community-buyback-example": {
     chainId: 56,
     factoryAddress: "0xC3e4EE8f3c616D16297fAfcB9daab122D31eFA9E",
@@ -26,6 +20,12 @@ const previewRuntimeDefaults: Record<string, PreviewRuntimeDefaults> = {
     factoryAddress: "0x88a33780e1b3150Af85fBef52f344A43EBeC5A51",
     tokenAddress: "0x6BcC641D1eF33c4d7A2C9536a3E0356F77Ff7777",
     vaultAddress: "0x5592153295bc1b7fede99dfdad295aa3651811e4",
+  },
+  "premium-lock-vault": {
+    chainId: 97,
+    factoryAddress: "0x56Ad4EC19e82322841Eb882659B384d18500B912",
+    tokenAddress: "0x18C7DD93A90f3B729E4D5a95Cb5F6D4FE6e07777",
+    vaultAddress: "0x0f12588AC2Df4b40FbE4A1A24F9246D8B5Ad4E97",
   },
 };
 

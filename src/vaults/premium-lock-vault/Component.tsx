@@ -20,7 +20,7 @@ import { oracleErrorAbi, premiumReaderAbi, premiumVaultAbi } from "./VaultABI";
 
 // These are the two fixed external contracts declared in manifest.match.bindings.
 const BSC_READER = "0x00f469c5fee0504457fbf85fc7b4433edcfa8bb7";
-const BSC_TESTNET_READER = "0x0A7485E2f3c94fe203918CeC6420166aca72de9b";
+const BSC_TESTNET_READER = "0xDc080973000D81C158122533B4031e56e12BA491";
 
 function resolvePremiumReader(context: FlapVaultSdk["context"]) {
   const { chainId, factoryAddress, manifest } = context;
@@ -69,7 +69,7 @@ function releaseCycleSeconds(chainId: number): number {
 }
 const TICKETS_PAGE_SIZE = 5;
 type TicketFilter = "all" | "open" | "settled";
-const MAX_ACTIVE_STAKES = 20;
+const MAX_ACTIVE_STAKES = 10_000;
 const BPS_DENOM = 10_000n;
 const ONE_E18 = 10n ** 18n;
 const DAY_SECONDS = 86_400;
@@ -451,12 +451,10 @@ interface ReaderTicketSnapshot {
     principal: bigint;
     principalClaimed: bigint;
     dividendPaid: bigint;
-    stakedAt: bigint;
     firstReleaseAt: bigint;
     tgeBps: number;
     cycleBps: number;
     stakeDay: number;
-    settled: boolean;
     stakeRate: bigint;
   };
   state: {
@@ -483,7 +481,7 @@ type VaultStats = Pick<ReaderSummary, "totalTickets" | "totalBindings" | "quoteB
   revenue: Pick<ReaderSummary["revenue"],
     "floorAllocated" | "injectedFloor" | "dividendAllocated" | "injectedDividend" |
     "buybackBurned" | "buybackDistributed" | "buybackSpent" |
-    "buybackExecutions" | "referralTokensBought" | "referralQuoteSpent">;
+    "buybackExecutions" | "referralTokensBought" | "referralAllocated">;
 };
 
 interface VaultSnapshot {
@@ -570,7 +568,7 @@ function mapReaderTicket(
     unclaimedPrincipal: item.state.unclaimedPrincipal,
     principalClaimed: item.state.principalClaimed,
     dividendPending: item.state.dividendPending,
-    stakedAt: Number(item.record.stakedAt),
+    stakedAt: firstReleaseAt > cycleSec ? firstReleaseAt - cycleSec : 0,
     firstReleaseAt,
     currentDay: Math.min(lockDays, Math.max(0, elapsedDays)),
     weight: item.currentWeight,
@@ -804,7 +802,7 @@ function buildPreviewSnapshot(isDexListed: boolean, nowSec: number, chainId: num
         buybackSpent: parseTokenAmount("30.74", quoteDecimals),
         buybackExecutions: 36n,
         referralTokensBought: parseTokenAmount("1705000", 18),
-        referralQuoteSpent: parseTokenAmount("16.078", quoteDecimals),
+        referralAllocated: parseTokenAmount("16.078", quoteDecimals),
       },
     },
     lockerCreationFee: parseTokenAmount("0.005", 18),
@@ -967,8 +965,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const readOnly = context.extraConfig?.silverReadOnly === true;
   // The PUSD99 testnet proxy still runs the ten-position implementation.
   // Its Reader reports the count but has no maximum getter.
-  const activeLimit = context.chainId === 97 &&
-    context.tokenAddress?.toLowerCase() === "0x594e119f9358600af3fcf91fea0cf8a473dd7777" ? 10 : MAX_ACTIVE_STAKES;
+  const activeLimit = MAX_ACTIVE_STAKES;
   const transactionScope = `${context.extraConfig?.previewFixture === true ? "demo" : "reader"}:${context.chainId}:${(context.vaultAddress || "").toLowerCase()}:${(context.tokenAddress || "").toLowerCase()}:${(context.userAddress || "").toLowerCase()}:${context.factoryAddress?.toLowerCase() ?? ""}`;
   const scopeKey = [transactionScope, readOnly,
     sdk.wallet.address?.toLowerCase(), sdk.wallet.chainId, sdk.wallet.isConnected, sdk.wallet.isWrongNetwork].join(":");
@@ -1097,19 +1094,21 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 return t("errors.insufficientReferralPool");
               case "ReferralDisabled":
                 return t("errors.referralDisabled");
-              case "MaxActiveStakesReached":
-                return t("errors.maxActiveStakes", undefined, { max: activeLimit });
               case "Cooldown":
                 return t("errors.cooldown");
               case "PriceDeviationExceeded":
                 return t("errors.priceDeviation");
               case "InvalidPrice":
                 return t("errors.invalidPrice");
-              case "BuybackDisabled":
+              case "MarketBuyDisabled":
                 return t("errors.buybackDisabled");
               case "Paused":
                 return t("errors.paused");
               case "InvalidInput":
+                return t("errors.invalidInput");
+              case "ZeroAddress":
+                return t("errors.invalidInput");
+              case "InvalidReferralConfig":
                 return t("errors.invalidInput");
               case "NotOwner":
                 return t("errors.notOwner");
@@ -1119,8 +1118,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 return t("errors.transferMismatch");
               case "InvalidAmount":
                 return t("errors.amountRequired");
-              case "ReplayProof":
-                return t("errors.invalidPrice");
+              case "NativeTransferFailed":
+                return t("errors.txFailed");
               default:
                 break;
             }
@@ -1216,60 +1215,88 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const hostBoundFound = context.host?.vaultInfo?.found === true;
 
   const readTicketPage = useCallback(
-    async (requested: number, total: number, tickets: TicketView[], lockDays: number, block: bigint, filter: TicketFilter) => {
+    async (requested: number, total: number, recentTickets: TicketView[], lockDays: number, block: bigint, filter: TicketFilter) => {
       const currentSdk = live.current.sdk;
       const currentContext = currentSdk.context;
       const readerAddress = resolvePremiumReader(currentContext);
       const owner = currentContext.userAddress;
       if (!readerAddress || !owner) throw new Error("Missing Reader or ticket owner");
-      const count = filter === "all" ? total : filter === "open" ? tickets.length : total - tickets.length;
-      const ticketPageMeta = ticketWindow(count, requested, block);
-      const { offset, nextOffset, limit } = ticketPageMeta;
-      // userSummary returns all unsettled tickets, including matured but unclaimed ones.
-      if (filter === "open" || count === 0) {
-        return { pagedTickets: tickets.slice(offset, nextOffset), ticketPageMeta };
-      }
-      const openIds = new Set(tickets.map(ticket => ticket.id));
+
       const requestSeq = pageSeqRef.current;
-      let previousId: bigint | undefined;
-      const read = async (from: number) => {
+      const readWindow = async (from: number, pageLimit: number, prevIdRef: { current: bigint | undefined }) => {
         if (!mountedRef.current || scopeKeyRef.current !== scopeKey || pageSeqRef.current !== requestSeq) {
           throw new Error("Superseded Reader request");
         }
-        const { meta, items } = await readPremium(currentSdk, "userTicketsPage", [currentContext.vaultAddress, owner, BigInt(from), BigInt(limit)]);
-        if (meta.total !== BigInt(total) || meta.offset !== BigInt(from) ||
-            meta.limit !== BigInt(limit) || meta.nextOffset !== BigInt(Math.min(total, from + limit)) ||
-            meta.hasMore !== (meta.nextOffset < meta.total) || items.length !== Number(meta.nextOffset - meta.offset)) {
+        const { meta, items } = await readPremium(currentSdk, "userTicketsPage", [
+          currentContext.vaultAddress,
+          owner,
+          BigInt(from),
+          BigInt(pageLimit),
+        ]);
+        const expectedNext = Math.min(total, from + pageLimit);
+        if (
+          meta.total !== BigInt(total) ||
+          meta.offset !== BigInt(from) ||
+          meta.limit !== BigInt(pageLimit) ||
+          meta.nextOffset !== BigInt(expectedNext) ||
+          meta.hasMore !== (meta.nextOffset < meta.total) ||
+          items.length !== Number(meta.nextOffset - meta.offset)
+        ) {
           throw new Error("Reader ticket window changed");
         }
-        ticketPageMeta.snapshotBlock = meta.snapshotBlock;
-        return items.map(item => {
-          if (previousId !== undefined && item.id <= previousId) throw new Error("Reader ticket order changed");
-          previousId = item.id;
-          if (item.record.owner.toLowerCase() !== owner.toLowerCase() || item.settled === openIds.has(item.id)) {
-            throw new Error("Reader ticket status changed");
+        const mapped = items.map((item) => {
+          if (prevIdRef.current !== undefined && item.id <= prevIdRef.current) {
+            throw new Error("Reader ticket order changed");
+          }
+          prevIdRef.current = item.id;
+          if (item.record.owner.toLowerCase() !== owner.toLowerCase()) {
+            throw new Error("Reader ticket owner changed");
           }
           return mapReaderTicket(item, lockDays, Number(meta.snapshotTimestamp), releaseCycleSeconds(currentContext.chainId));
         });
+        return { mapped, snapshotBlock: meta.snapshotBlock };
       };
 
-      // Default to the Reader's original creation order and offsets, one call per page.
-      const rows = await read(offset);
-      if (filter === "all") return { pagedTickets: rows, ticketPageMeta };
-
-      // For a completed-only page, every earlier open ID shifts the first match
-      // by one. Fill from following Reader pages only until we have five results.
-      const skip = tickets.filter(ticket => ticket.id < rows[0].id).length;
-      const end = skip + nextOffset - offset;
-      const completed = rows.filter(ticket => ticket.settled);
-      let cursor = offset + rows.length;
-      while (completed.length < end && cursor < total && cursor < nextOffset + openIds.size) {
-        const more = await read(cursor);
-        completed.push(...more.filter(ticket => ticket.settled));
-        cursor += more.length;
+      if (total === 0) {
+        return { pagedTickets: [] as TicketView[], ticketPageMeta: ticketWindow(0, 0, block) };
       }
-      if (completed.length < end) throw new Error("Reader history changed while filtering");
-      return { pagedTickets: completed.slice(skip, end), ticketPageMeta };
+
+      // Default "all" filter: 1-to-1 paginated read from AnchorVaultReader.userTicketsPage.
+      if (filter === "all") {
+        const ticketPageMeta = ticketWindow(total, requested, block);
+        const { mapped, snapshotBlock } = await readWindow(ticketPageMeta.offset, ticketPageMeta.limit, { current: undefined });
+        ticketPageMeta.snapshotBlock = snapshotBlock;
+        return { pagedTickets: mapped, ticketPageMeta };
+      }
+
+      // When total <= 50, AnchorVaultReader.userSummary already returned every user ticket in recentTickets.
+      if (recentTickets.length === total) {
+        const filtered = recentTickets.filter((ticket) => (filter === "open" ? !ticket.settled : ticket.settled));
+        const ticketPageMeta = ticketWindow(filtered.length, requested, block);
+        return {
+          pagedTickets: filtered.slice(ticketPageMeta.offset, ticketPageMeta.nextOffset),
+          ticketPageMeta,
+        };
+      }
+
+      // For accounts with > 50 total tickets, scan pages of 50 from AnchorVaultReader.userTicketsPage.
+      const prevIdRef = { current: undefined as bigint | undefined };
+      const allMatched: TicketView[] = [];
+      let latestBlock = block;
+      for (let cursor = 0; cursor < total; cursor += 50) {
+        const { mapped, snapshotBlock } = await readWindow(cursor, 50, prevIdRef);
+        latestBlock = snapshotBlock;
+        for (const item of mapped) {
+          if (filter === "open" ? !item.settled : item.settled) {
+            allMatched.push(item);
+          }
+        }
+      }
+      const ticketPageMeta = ticketWindow(allMatched.length, requested, latestBlock);
+      return {
+        pagedTickets: allMatched.slice(ticketPageMeta.offset, ticketPageMeta.nextOffset),
+        ticketPageMeta,
+      };
     },
     [boundReaderAddr, scopeKey],
   );
@@ -1385,14 +1412,18 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           ]);
 
           if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) return null;
-          const [uSum, uActiveRaw] = userSummaryTuple;
-          if (BigInt(uActiveRaw.length) !== uSum.activeTicketCount || uSum.activeTicketCount > uSum.totalTicketCount ||
-              new Set(uActiveRaw.map(item => item.id)).size !== uActiveRaw.length ||
-              uActiveRaw.some(item => item.settled || item.record.owner.toLowerCase() !== currentContext.userAddress!.toLowerCase())) {
-            throw new Error("Reader active ticket list is inconsistent");
+          const [uSum, uRecentRaw] = userSummaryTuple;
+          const expectedRecentLen = Math.min(Number(uSum.totalTicketCount), 50);
+          if (
+            uRecentRaw.length !== expectedRecentLen ||
+            uSum.activeTicketCount > uSum.totalTicketCount ||
+            new Set(uRecentRaw.map(item => item.id)).size !== uRecentRaw.length ||
+            uRecentRaw.some(item => item.record.owner.toLowerCase() !== currentContext.userAddress!.toLowerCase())
+          ) {
+            throw new Error("Reader recent ticket list is inconsistent");
           }
           activeLockedTotal = uSum.activeLockedTotal;
-          activeUnclaimedTotal = uSum.activeUnclaimedTotal;
+          activeUnclaimedTotal = uSum.totalUnclaimedPrincipal;
           activeDividendPending = uSum.activeDividendPending;
           activeWeightTotal = uSum.activeWeightTotal;
           userWeightShareBps = uSum.userWeightShareBps;
@@ -1411,7 +1442,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           userReferralClaimableNow = referralPreviewRaw.referralClaimableNow;
           userReferralIsPartial = referralPreviewRaw.isPartialClaim;
           userReferralCanClaimNow = referralPreviewRaw.canClaimNow;
-          userReferralBuySpend = referralPreviewRaw.referralBuySpend;
+          userReferralBuySpend = 0n;
           userDirectChildCount = Number(uSum.directChildCount);
           if (userDirectChildCount > 0 && Number(globalRaw.config.referralFundBps) > 0) {
             let childOffset = 0n;
@@ -1454,9 +1485,12 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           activeTicketCount = Number(uSum.activeTicketCount);
           totalTicketCount = Number(uSum.totalTicketCount);
 
-          activeTickets = [...uActiveRaw]
+          activeTickets = [...uRecentRaw]
             .map((item) => mapReaderTicket(item, lockDays, chainNow, releaseCycleSeconds(currentContext.chainId)))
             .sort(oldestFirst);
+          if (!uSum.hasMoreTickets) {
+            activeTicketCount = activeTickets.filter((item) => !item.settled).length;
+          }
 
           if (uSum.totalTicketCount > 0n) {
             const allPrincipalIds: bigint[] = [];
@@ -1546,7 +1580,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           floorBudget: globalRaw.floorBudget,
           dividendBudget: globalRaw.dividendBudget,
           buybackBudget: globalRaw.buybackBudget,
-          referralQuoteBudget: globalRaw.referralQuoteBudget,
+          referralQuoteBudget: 0n,
           referralPool: globalRaw.referralPool,
           globalWeight: globalRaw.globalWeight,
           stats: globalRaw,
@@ -1554,7 +1588,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           lockerCreationFee: globalRaw.lockerFeeOk ? globalRaw.lockerCreationFee : 0n,
           triggerBnbReserve: globalRaw.refill.triggerBnbReserve,
           nextBuybackAt: globalRaw.automation.pending ? Number(globalRaw.automation.pendingAfter) : 0,
-          premiumPriceX18: metaRaw.spotPremiumPriceX18,
+          premiumPriceX18: metaRaw.spotAnchorPriceX18,
           userTokenBalance,
           userTokenAllowance,
           userQuoteBalance,
@@ -1565,7 +1599,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           userQuotaAvailable,
           userPrincipalClaimed,
           injectedTotal: globalRaw.revenue.injectedFloor + globalRaw.revenue.injectedDividend +
-            globalRaw.revenue.injectedBuyback + globalRaw.revenue.injectedReferralQuote,
+            globalRaw.revenue.injectedBuyback,
           triggerFunded: globalRaw.refill.triggerBnbFunded,
           userDividendClaimed,
           userReferralPending,
@@ -1784,13 +1818,12 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   useEffect(() => {
     const allowed: InjectTargetKey[] = ["floor", "dividend"];
     if (buybackEnabled) allowed.push("buyback");
-    if (referralEnabled) allowed.push("referral");
     if (buybackEnabled && !isNativeQuote) allowed.push("trigger");
     if (!allowed.includes(injectTarget)) {
       setInjectTarget("floor");
       setInjectInput("");
     }
-  }, [buybackEnabled, injectTarget, isNativeQuote, referralEnabled]);
+  }, [buybackEnabled, injectTarget, isNativeQuote]);
 
   const parsedStakeAmount = useMemo(() => safeParseUnits(stakeInput, tokenDecimals), [stakeInput, tokenDecimals]);
   const parsedRedeemAmount = useMemo(() => safeParseUnits(redeemInput, tokenDecimals), [redeemInput, tokenDecimals]);
@@ -2685,7 +2718,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       key: "referral", tone: vaultInk.referral, label: t("pools.referral"), bps: active.config.referralFundBps, display: tokenCompact(active.referralPool), fullDisplay: tokenText(active.referralPool), unit: tokenSymbol,
       rows: [
         [t("vault.bindings"), prettyCount(stats.totalBindings), ""],
-        [t("vault.referralSpent"), quoteText(stats.revenue.referralQuoteSpent), active.quoteSymbol],
+        [t("vault.referralSpent"), quoteText(stats.revenue.referralAllocated), active.quoteSymbol],
         [t("vault.referralBought"), tokenText(stats.revenue.referralTokensBought), tokenSymbol],
       ],
     },
@@ -2697,7 +2730,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       { key: "floor", label: t("inject.tabFloor"), visible: true },
       { key: "dividend", label: t("inject.tabDividend"), visible: true },
       { key: "buyback", label: t("inject.tabBuyback"), visible: buybackEnabled },
-      { key: "referral", label: t("inject.tabReferral"), visible: referralEnabled },
+      { key: "referral", label: t("inject.tabReferral"), visible: false },
       { key: "trigger", label: t("inject.tabTrigger"), visible: buybackEnabled && !isNativeQuote },
     ] as const
   ).filter((tab) => tab.visible);
@@ -2717,7 +2750,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       action: "stake",
       title: t("silver.stake"),
       badge: t(context.chainId === 97 ? "panel.minutes" : "panel.days", undefined, { days: active.config.lockDays }),
-      status: t("badges.slotsUsed", undefined, { used: active.activeTicketCount, max: activeLimit }),
+      status: active.activeTicketCount > 0
+        ? t("badges.activeCount", undefined, { count: active.activeTicketCount })
+        : t("badges.unlimitedSlots"),
     },
     {
       action: "redeem",
@@ -2725,7 +2760,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       badge: `+${premiumExtra}%`,
       status: !effectiveDexEnabled ? marketPhaseLabel
         : cooldownRemainingSec > 0 ? t("badges.cooldownWaiting", undefined, { time: formatCountdown(cooldownRemainingSec) })
-          : context.chainId === 97 ? t("badges.cooldownTest") : t("badges.cooldownReady"),
+          : t("badges.noCooldown"),
     },
   ] as const;
   const claimItems = [

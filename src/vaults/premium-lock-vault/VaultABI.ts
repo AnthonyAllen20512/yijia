@@ -54,6 +54,157 @@ export const premiumVaultAbi = [
   },
   {
     "type": "function",
+    "name": "executeOverdueAutomation",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "fundReferral",
+    "inputs": [
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "getConfig",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct AnchorConfig.Data",
+        "components": [
+          {
+            "name": "floorFundBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "dividendFundBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "buybackFundBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "referralFundBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "lockDays",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "premiumExtraBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "buyIntervalSeconds",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "purchaseReserveBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "referralGen1Bps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "referralGen2Bps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "minStakePrincipal",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "rootInviter",
+            "type": "address",
+            "internalType": "address"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "getUserStats",
+    "inputs": [
+      {
+        "name": "owner",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct AnchorVaultStorage.UserStats",
+        "components": [
+          {
+            "name": "locked",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "principalClaimed",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "dividendPaid",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "redeemedToken",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "redeemedQuote",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "referralAccrued",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "referralPaid",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "injectQuote",
     "inputs": [
       {
@@ -79,6 +230,74 @@ export const premiumVaultAbi = [
   },
   {
     "type": "function",
+    "name": "isQualifiedInviter",
+    "inputs": [
+      {
+        "name": "candidate",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "previewRedeem",
+    "inputs": [
+      {
+        "name": "requested",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "oracleData",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "availableQuota",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "filledAmount",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "quoteOut",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "marketPriceX18",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "premiumPriceX18",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "proofTs",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "reader",
     "inputs": [],
     "outputs": [
@@ -89,6 +308,19 @@ export const premiumVaultAbi = [
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "recoverAutomation",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -130,6 +362,58 @@ export const premiumVaultAbi = [
         "name": "paid",
         "type": "uint256",
         "internalType": "uint256"
+      },
+      {
+        "name": "fromUnclaimed",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "redemptionPrice",
+    "inputs": [
+      {
+        "name": "oracleData",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "marketPriceX18",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "premiumPriceX18",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "pair",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "timestamp",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "scheduleAutomation",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
       }
     ],
     "stateMutability": "nonpayable"
@@ -159,13 +443,57 @@ export const premiumVaultAbi = [
     "stateMutability": "payable"
   },
   {
-    "type": "error",
-    "name": "BelowMinStake",
-    "inputs": []
+    "type": "function",
+    "name": "submitRefill",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "sync",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "userQuota",
+    "inputs": [
+      {
+        "name": "owner",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "generated",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "used",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "available",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "error",
-    "name": "BuybackDisabled",
+    "name": "BelowMinStake",
     "inputs": []
   },
   {
@@ -196,11 +524,6 @@ export const premiumVaultAbi = [
   {
     "type": "error",
     "name": "InvalidBuyInterval",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "InvalidCallback",
     "inputs": []
   },
   {
@@ -250,7 +573,7 @@ export const premiumVaultAbi = [
   },
   {
     "type": "error",
-    "name": "MaxActiveStakesReached",
+    "name": "MarketBuyDisabled",
     "inputs": []
   },
   {
@@ -272,6 +595,16 @@ export const premiumVaultAbi = [
   {
     "type": "error",
     "name": "NotOwner",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "OnlyGuardian",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "OnlyPortal",
     "inputs": []
   },
   {
@@ -301,17 +634,17 @@ export const premiumVaultAbi = [
   },
   {
     "type": "error",
-    "name": "ReplayProof",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "TransferMismatch",
     "inputs": []
   },
   {
     "type": "error",
     "name": "TriggerPending",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "Unauthorized",
     "inputs": []
   },
   {
@@ -324,16 +657,34 @@ export const premiumVaultAbi = [
         "internalType": "uint256"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "ZeroAddress",
+    "inputs": []
   }
 ] as const;
 
 export const premiumReaderAbi = [
   {
     "type": "function",
+    "name": "MAX_PAGE",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "checkInviter",
     "inputs": [
       {
-        "name": "vaultAddr",
+        "name": "",
         "type": "address",
         "internalType": "address"
       },
@@ -352,7 +703,7 @@ export const premiumReaderAbi = [
       {
         "name": "",
         "type": "tuple",
-        "internalType": "struct IPremiumReaderTypes.InviterCheck",
+        "internalType": "struct IAnchorReaderTypes.InviterCheck",
         "components": [
           {
             "name": "referralEnabled",
@@ -406,6 +757,408 @@ export const premiumReaderAbi = [
   },
   {
     "type": "function",
+    "name": "claimableTicketIdsPage",
+    "inputs": [
+      {
+        "name": "vaultAddr",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "owner",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "offset",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "limit",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "type": "tuple",
+        "internalType": "struct AnchorVaultReader.ClaimableIdsPage",
+        "components": [
+          {
+            "name": "meta",
+            "type": "tuple",
+            "internalType": "struct AnchorVaultReader.PageMeta",
+            "components": [
+              {
+                "name": "snapshotBlock",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "snapshotTimestamp",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "offset",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "limit",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "nextOffset",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "total",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "hasMore",
+                "type": "bool",
+                "internalType": "bool"
+              }
+            ]
+          },
+          {
+            "name": "principalIds",
+            "type": "uint256[]",
+            "internalType": "uint256[]"
+          },
+          {
+            "name": "dividendIds",
+            "type": "uint256[]",
+            "internalType": "uint256[]"
+          },
+          {
+            "name": "claimablePrincipalTotal",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "claimableDividendTotal",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "accountQuotaAvailable",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "directChildrenPage",
+    "inputs": [
+      {
+        "name": "vaultAddr",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "owner",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "offset",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "limit",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "type": "tuple",
+        "internalType": "struct AnchorVaultReader.ChildrenPage",
+        "components": [
+          {
+            "name": "meta",
+            "type": "tuple",
+            "internalType": "struct AnchorVaultReader.PageMeta",
+            "components": [
+              {
+                "name": "snapshotBlock",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "snapshotTimestamp",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "offset",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "limit",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "nextOffset",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "total",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "hasMore",
+                "type": "bool",
+                "internalType": "bool"
+              }
+            ]
+          },
+          {
+            "name": "items",
+            "type": "tuple[]",
+            "internalType": "struct AnchorVaultReader.ChildView[]",
+            "components": [
+              {
+                "name": "child",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "stats",
+                "type": "tuple",
+                "internalType": "struct AnchorVaultStorage.UserStats",
+                "components": [
+                  {
+                    "name": "locked",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "principalClaimed",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "dividendPaid",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "redeemedToken",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "redeemedQuote",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "referralAccrued",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "referralPaid",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  }
+                ]
+              },
+              {
+                "name": "isQualifiedInviter",
+                "type": "bool",
+                "internalType": "bool"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "globalDividendsPage",
+    "inputs": [
+      {
+        "name": "vaultAddr",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "offset",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "limit",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "type": "tuple",
+        "internalType": "struct AnchorVaultReader.DividendPage",
+        "components": [
+          {
+            "name": "meta",
+            "type": "tuple",
+            "internalType": "struct AnchorVaultReader.PageMeta",
+            "components": [
+              {
+                "name": "snapshotBlock",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "snapshotTimestamp",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "offset",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "limit",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "nextOffset",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "total",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "hasMore",
+                "type": "bool",
+                "internalType": "bool"
+              }
+            ]
+          },
+          {
+            "name": "items",
+            "type": "tuple[]",
+            "internalType": "struct AnchorVaultReader.TicketDividendItem[]",
+            "components": [
+              {
+                "name": "id",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "owner",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "principal",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "locked",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "currentWeight",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "dividendEarned",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "dividendPaid",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "dividendPending",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "matured",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "settled",
+                "type": "bool",
+                "internalType": "bool"
+              }
+            ]
+          },
+          {
+            "name": "pageTotals",
+            "type": "tuple",
+            "internalType": "struct AnchorVaultReader.PageDividendTotals",
+            "components": [
+              {
+                "name": "earned",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "paid",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "pending",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          },
+          {
+            "name": "pageWeightTotal",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "pageActiveCount",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "globalSummary",
     "inputs": [
       {
@@ -418,7 +1171,7 @@ export const premiumReaderAbi = [
       {
         "name": "out",
         "type": "tuple",
-        "internalType": "struct PremiumReader.GlobalSummary",
+        "internalType": "struct AnchorVaultReader.GlobalSummary",
         "components": [
           {
             "name": "blockNumber",
@@ -468,7 +1221,7 @@ export const premiumReaderAbi = [
           {
             "name": "config",
             "type": "tuple",
-            "internalType": "struct PremiumConfig.Data",
+            "internalType": "struct AnchorConfig.Data",
             "components": [
               {
                 "name": "floorFundBps",
@@ -558,11 +1311,6 @@ export const premiumReaderAbi = [
             "internalType": "uint256"
           },
           {
-            "name": "referralQuoteBudget",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
             "name": "referralPool",
             "type": "uint256",
             "internalType": "uint256"
@@ -600,7 +1348,7 @@ export const premiumReaderAbi = [
           {
             "name": "totals",
             "type": "tuple",
-            "internalType": "struct PremiumVaultStorage.UserStats",
+            "internalType": "struct AnchorVaultStorage.UserStats",
             "components": [
               {
                 "name": "locked",
@@ -613,17 +1361,17 @@ export const premiumReaderAbi = [
                 "internalType": "uint256"
               },
               {
+                "name": "dividendPaid",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
                 "name": "redeemedToken",
                 "type": "uint256",
                 "internalType": "uint256"
               },
               {
                 "name": "redeemedQuote",
-                "type": "uint256",
-                "internalType": "uint256"
-              },
-              {
-                "name": "dividendPaid",
                 "type": "uint256",
                 "internalType": "uint256"
               },
@@ -642,7 +1390,7 @@ export const premiumReaderAbi = [
           {
             "name": "revenue",
             "type": "tuple",
-            "internalType": "struct PremiumVaultStorage.RevenueTotals",
+            "internalType": "struct AnchorVaultStorage.RevenueTotals",
             "components": [
               {
                 "name": "received",
@@ -690,7 +1438,7 @@ export const premiumReaderAbi = [
                 "internalType": "uint256"
               },
               {
-                "name": "injectedReferralQuote",
+                "name": "redeemedQuote",
                 "type": "uint256",
                 "internalType": "uint256"
               },
@@ -725,11 +1473,6 @@ export const premiumReaderAbi = [
                 "internalType": "uint256"
               },
               {
-                "name": "referralQuoteSpent",
-                "type": "uint256",
-                "internalType": "uint256"
-              },
-              {
                 "name": "referralTokensBought",
                 "type": "uint256",
                 "internalType": "uint256"
@@ -749,7 +1492,7 @@ export const premiumReaderAbi = [
           {
             "name": "automation",
             "type": "tuple",
-            "internalType": "struct PremiumAutomation.Snapshot",
+            "internalType": "struct AnchorAutomation.Snapshot",
             "components": [
               {
                 "name": "pendingId",
@@ -796,7 +1539,7 @@ export const premiumReaderAbi = [
           {
             "name": "refill",
             "type": "tuple",
-            "internalType": "struct PremiumVaultStorage.AutomationAccounting",
+            "internalType": "struct AnchorVaultStorage.AutomationAccounting",
             "components": [
               {
                 "name": "triggerBnbReserve",
@@ -867,11 +1610,6 @@ export const premiumReaderAbi = [
                 "name": "freshReserve",
                 "type": "uint256",
                 "internalType": "uint256"
-              },
-              {
-                "name": "retryReserve",
-                "type": "uint256",
-                "internalType": "uint256"
               }
             ]
           },
@@ -927,10 +1665,634 @@ export const premiumReaderAbi = [
   },
   {
     "type": "function",
-    "name": "quoteRedeemPreview",
+    "name": "globalTicketsPage",
     "inputs": [
       {
         "name": "vaultAddr",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "offset",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "limit",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "type": "tuple",
+        "internalType": "struct AnchorVaultReader.TicketPage",
+        "components": [
+          {
+            "name": "meta",
+            "type": "tuple",
+            "internalType": "struct AnchorVaultReader.PageMeta",
+            "components": [
+              {
+                "name": "snapshotBlock",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "snapshotTimestamp",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "offset",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "limit",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "nextOffset",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "total",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "hasMore",
+                "type": "bool",
+                "internalType": "bool"
+              }
+            ]
+          },
+          {
+            "name": "items",
+            "type": "tuple[]",
+            "internalType": "struct AnchorVaultReader.TicketSnapshot[]",
+            "components": [
+              {
+                "name": "id",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "record",
+                "type": "tuple",
+                "internalType": "struct AnchorVaultStorage.Ticket",
+                "components": [
+                  {
+                    "name": "owner",
+                    "type": "address",
+                    "internalType": "address"
+                  },
+                  {
+                    "name": "stakeDay",
+                    "type": "uint32",
+                    "internalType": "uint32"
+                  },
+                  {
+                    "name": "firstReleaseAt",
+                    "type": "uint64",
+                    "internalType": "uint64"
+                  },
+                  {
+                    "name": "cycleBps",
+                    "type": "uint16",
+                    "internalType": "uint16"
+                  },
+                  {
+                    "name": "tgeBps",
+                    "type": "uint16",
+                    "internalType": "uint16"
+                  },
+                  {
+                    "name": "lockId",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "principal",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "principalClaimed",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "stakeRate",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "dividendPaid",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  }
+                ]
+              },
+              {
+                "name": "state",
+                "type": "tuple",
+                "internalType": "struct AnchorVaultStorage.DynamicTicketState",
+                "components": [
+                  {
+                    "name": "locked",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "unlocked",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "principalClaimed",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "unclaimedPrincipal",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "quotaGenerated",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "dividendEarned",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "dividendPaid",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "dividendPending",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  }
+                ]
+              },
+              {
+                "name": "currentWeight",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "matured",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "settled",
+                "type": "bool",
+                "internalType": "bool"
+              }
+            ]
+          },
+          {
+            "name": "pageDividends",
+            "type": "tuple",
+            "internalType": "struct AnchorVaultReader.PageDividendTotals",
+            "components": [
+              {
+                "name": "earned",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "paid",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "pending",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          },
+          {
+            "name": "pagePrincipal",
+            "type": "tuple",
+            "internalType": "struct AnchorVaultReader.PagePrincipalTotals",
+            "components": [
+              {
+                "name": "principal",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "locked",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "unlocked",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "principalClaimed",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "unclaimedPrincipal",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "quotaGenerated",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          },
+          {
+            "name": "pageWeightTotal",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "pageActiveCount",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "marketBuyLimits",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct IAnchorReaderTypes.MarketBuyLimits",
+        "components": [
+          {
+            "name": "marketBuyEnabled",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "poolCapBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "purchaseReserveBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "buyIntervalSeconds",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "buybackBudget",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "quoteReserve",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "poolLimit",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "spend",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "nextAt",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "triggerFeeOk",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "triggerFee",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "automation",
+            "type": "tuple",
+            "internalType": "struct AnchorAutomation.Snapshot",
+            "components": [
+              {
+                "name": "pendingId",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "pendingAfter",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "scheduledAt",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "pending",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "recoveryCount",
+                "type": "uint8",
+                "internalType": "uint8"
+              },
+              {
+                "name": "cooldownUntil",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "recoveryPending",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "lastResultId",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "marketBuyTask",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct IAnchorReaderTypes.MarketBuyTaskView",
+        "components": [
+          {
+            "name": "requestId",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "localTask",
+            "type": "tuple",
+            "internalType": "struct AnchorAutomation.Task",
+            "components": [
+              {
+                "name": "scheduledAt",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "executeAfter",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "attemptedAt",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "outcome",
+                "type": "uint8",
+                "internalType": "enum AnchorAutomation.Outcome"
+              },
+              {
+                "name": "overdue",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "feePaid",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "spentQuote",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          },
+          {
+            "name": "serviceReadOk",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "serviceStatus",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "serviceExecuteAfter",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "serviceFee",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "previewMarketBuyWithCap",
+    "inputs": [
+      {
+        "name": "vaultAddr",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "spend",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "quoteReserve",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "poolLimit",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "nextAt",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "quoteBalances",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct IAnchorReaderTypes.QuoteBalances",
+        "components": [
+          {
+            "name": "quoteToken",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "quoteDecimals",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "quoteBalance",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "accountedQuote",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "pendingRevenue",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "quoteLiability",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "quoteShortfall",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "floorBudget",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "dividendBudget",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "buybackBudget",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "referralPool",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "refillReserved",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "nativeBnbBalance",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "triggerBnbReserve",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "minRefillBnb",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "targetTriggerBnb",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "quoteRedeemPreview",
+    "inputs": [
+      {
+        "name": "",
         "type": "address",
         "internalType": "address"
       },
@@ -959,7 +2321,7 @@ export const premiumReaderAbi = [
       {
         "name": "",
         "type": "tuple",
-        "internalType": "struct IPremiumReaderTypes.RedeemPreview",
+        "internalType": "struct IAnchorReaderTypes.RedeemPreview",
         "components": [
           {
             "name": "premiumEnabled",
@@ -972,9 +2334,19 @@ export const premiumReaderAbi = [
             "internalType": "bool"
           },
           {
+            "name": "nextRedeemAt",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
             "name": "cooldownRemaining",
             "type": "uint256",
             "internalType": "uint256"
+          },
+          {
+            "name": "canRedeemNow",
+            "type": "bool",
+            "internalType": "bool"
           },
           {
             "name": "totalQuotaGenerated",
@@ -1033,7 +2405,271 @@ export const premiumReaderAbi = [
   },
   {
     "type": "function",
-    "name": "userReferralPreview",
+    "name": "readerSpec",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "pure"
+  },
+  {
+    "type": "function",
+    "name": "refillPreview",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct IAnchorReaderTypes.RefillPreview",
+        "components": [
+          {
+            "name": "quoteToken",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "quoteDecimals",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "marketBuyEnabled",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "isNativeQuote",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "hasBnbRate",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "refillReserved",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "freshReserve",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "nextRetryAt",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "pendingRefillId",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "pendingRefillQuote",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "refillBnbEstimate",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "minRefillBnb",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "targetTriggerBnb",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "triggerBnbReserve",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "meetsMinThreshold",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "canSubmitNow",
+            "type": "bool",
+            "internalType": "bool"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "ticketsByIds",
+    "inputs": [
+      {
+        "name": "vaultAddr",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "ids",
+        "type": "uint256[]",
+        "internalType": "uint256[]"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple[]",
+        "internalType": "struct AnchorVaultReader.TicketSnapshot[]",
+        "components": [
+          {
+            "name": "id",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "record",
+            "type": "tuple",
+            "internalType": "struct AnchorVaultStorage.Ticket",
+            "components": [
+              {
+                "name": "owner",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "stakeDay",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "firstReleaseAt",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "cycleBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "tgeBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "lockId",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "principal",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "principalClaimed",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "stakeRate",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "dividendPaid",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          },
+          {
+            "name": "state",
+            "type": "tuple",
+            "internalType": "struct AnchorVaultStorage.DynamicTicketState",
+            "components": [
+              {
+                "name": "locked",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "unlocked",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "principalClaimed",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "unclaimedPrincipal",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "quotaGenerated",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "dividendEarned",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "dividendPaid",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "dividendPending",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          },
+          {
+            "name": "currentWeight",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "matured",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "settled",
+            "type": "bool",
+            "internalType": "bool"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "userDividendsPage",
     "inputs": [
       {
         "name": "vaultAddr",
@@ -1044,13 +2680,180 @@ export const premiumReaderAbi = [
         "name": "owner",
         "type": "address",
         "internalType": "address"
+      },
+      {
+        "name": "offset",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "limit",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "outputs": [
       {
         "name": "out",
         "type": "tuple",
-        "internalType": "struct IPremiumReaderTypes.UserReferralPreview",
+        "internalType": "struct AnchorVaultReader.DividendPage",
+        "components": [
+          {
+            "name": "meta",
+            "type": "tuple",
+            "internalType": "struct AnchorVaultReader.PageMeta",
+            "components": [
+              {
+                "name": "snapshotBlock",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "snapshotTimestamp",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "offset",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "limit",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "nextOffset",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "total",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "hasMore",
+                "type": "bool",
+                "internalType": "bool"
+              }
+            ]
+          },
+          {
+            "name": "items",
+            "type": "tuple[]",
+            "internalType": "struct AnchorVaultReader.TicketDividendItem[]",
+            "components": [
+              {
+                "name": "id",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "owner",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "principal",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "locked",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "currentWeight",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "dividendEarned",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "dividendPaid",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "dividendPending",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "matured",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "settled",
+                "type": "bool",
+                "internalType": "bool"
+              }
+            ]
+          },
+          {
+            "name": "pageTotals",
+            "type": "tuple",
+            "internalType": "struct AnchorVaultReader.PageDividendTotals",
+            "components": [
+              {
+                "name": "earned",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "paid",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "pending",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          },
+          {
+            "name": "pageWeightTotal",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "pageActiveCount",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "userReferralPreview",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct IAnchorReaderTypes.UserReferralPreview",
         "components": [
           {
             "name": "referralEnabled",
@@ -1121,21 +2924,6 @@ export const premiumReaderAbi = [
             "name": "canClaimNow",
             "type": "bool",
             "internalType": "bool"
-          },
-          {
-            "name": "referralQuoteBudget",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "referralBuySpend",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "referralBuyPoolLimit",
-            "type": "uint256",
-            "internalType": "uint256"
           }
         ]
       }
@@ -1161,7 +2949,7 @@ export const premiumReaderAbi = [
       {
         "name": "out",
         "type": "tuple",
-        "internalType": "struct PremiumReader.UserSummary",
+        "internalType": "struct AnchorVaultReader.UserSummary",
         "components": [
           {
             "name": "walletTokenBalance",
@@ -1169,7 +2957,7 @@ export const premiumReaderAbi = [
             "internalType": "uint256"
           },
           {
-            "name": "walletQuoteBalance",
+            "name": "tokenAllowance",
             "type": "uint256",
             "internalType": "uint256"
           },
@@ -1179,7 +2967,7 @@ export const premiumReaderAbi = [
             "internalType": "uint256"
           },
           {
-            "name": "tokenAllowance",
+            "name": "walletQuoteBalance",
             "type": "uint256",
             "internalType": "uint256"
           },
@@ -1199,24 +2987,19 @@ export const premiumReaderAbi = [
             "internalType": "uint256"
           },
           {
+            "name": "cooldownRemaining",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
             "name": "canRedeemNow",
             "type": "bool",
             "internalType": "bool"
           },
           {
-            "name": "activeTicketCount",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "totalTicketCount",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
             "name": "stats",
             "type": "tuple",
-            "internalType": "struct PremiumVaultStorage.UserStats",
+            "internalType": "struct AnchorVaultStorage.UserStats",
             "components": [
               {
                 "name": "locked",
@@ -1229,17 +3012,17 @@ export const premiumReaderAbi = [
                 "internalType": "uint256"
               },
               {
+                "name": "dividendPaid",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
                 "name": "redeemedToken",
                 "type": "uint256",
                 "internalType": "uint256"
               },
               {
                 "name": "redeemedQuote",
-                "type": "uint256",
-                "internalType": "uint256"
-              },
-              {
-                "name": "dividendPaid",
                 "type": "uint256",
                 "internalType": "uint256"
               },
@@ -1256,6 +3039,21 @@ export const premiumReaderAbi = [
             ]
           },
           {
+            "name": "totalTicketCount",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "activeTicketCount",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "hasMoreTickets",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
             "name": "activeLockedTotal",
             "type": "uint256",
             "internalType": "uint256"
@@ -1266,17 +3064,7 @@ export const premiumReaderAbi = [
             "internalType": "uint256"
           },
           {
-            "name": "totalQuotaGenerated",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "totalQuotaUsed",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "totalQuotaRemaining",
+            "name": "totalUnclaimedPrincipal",
             "type": "uint256",
             "internalType": "uint256"
           },
@@ -1292,6 +3080,21 @@ export const premiumReaderAbi = [
           },
           {
             "name": "userWeightShareBps",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "totalQuotaGenerated",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "totalQuotaUsed",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "totalQuotaRemaining",
             "type": "uint256",
             "internalType": "uint256"
           },
@@ -1328,9 +3131,9 @@ export const premiumReaderAbi = [
         ]
       },
       {
-        "name": "activeTickets",
+        "name": "recentTickets",
         "type": "tuple[]",
-        "internalType": "struct PremiumReader.TicketSnapshot[]",
+        "internalType": "struct AnchorVaultReader.TicketSnapshot[]",
         "components": [
           {
             "name": "id",
@@ -1340,12 +3143,32 @@ export const premiumReaderAbi = [
           {
             "name": "record",
             "type": "tuple",
-            "internalType": "struct PremiumVaultStorage.Ticket",
+            "internalType": "struct AnchorVaultStorage.Ticket",
             "components": [
               {
                 "name": "owner",
                 "type": "address",
                 "internalType": "address"
+              },
+              {
+                "name": "stakeDay",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "firstReleaseAt",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "cycleBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "tgeBps",
+                "type": "uint16",
+                "internalType": "uint16"
               },
               {
                 "name": "lockId",
@@ -1363,42 +3186,12 @@ export const premiumReaderAbi = [
                 "internalType": "uint256"
               },
               {
-                "name": "dividendPaid",
+                "name": "stakeRate",
                 "type": "uint256",
                 "internalType": "uint256"
               },
               {
-                "name": "stakedAt",
-                "type": "uint64",
-                "internalType": "uint64"
-              },
-              {
-                "name": "firstReleaseAt",
-                "type": "uint64",
-                "internalType": "uint64"
-              },
-              {
-                "name": "tgeBps",
-                "type": "uint16",
-                "internalType": "uint16"
-              },
-              {
-                "name": "cycleBps",
-                "type": "uint16",
-                "internalType": "uint16"
-              },
-              {
-                "name": "stakeDay",
-                "type": "uint32",
-                "internalType": "uint32"
-              },
-              {
-                "name": "settled",
-                "type": "bool",
-                "internalType": "bool"
-              },
-              {
-                "name": "stakeRate",
+                "name": "dividendPaid",
                 "type": "uint256",
                 "internalType": "uint256"
               }
@@ -1407,7 +3200,7 @@ export const premiumReaderAbi = [
           {
             "name": "state",
             "type": "tuple",
-            "internalType": "struct PremiumVaultStorage.DynamicTicketState",
+            "internalType": "struct AnchorVaultStorage.DynamicTicketState",
             "components": [
               {
                 "name": "locked",
@@ -1420,12 +3213,12 @@ export const premiumReaderAbi = [
                 "internalType": "uint256"
               },
               {
-                "name": "unclaimedPrincipal",
+                "name": "principalClaimed",
                 "type": "uint256",
                 "internalType": "uint256"
               },
               {
-                "name": "principalClaimed",
+                "name": "unclaimedPrincipal",
                 "type": "uint256",
                 "internalType": "uint256"
               },
@@ -1500,12 +3293,12 @@ export const premiumReaderAbi = [
       {
         "name": "out",
         "type": "tuple",
-        "internalType": "struct PremiumReader.TicketPage",
+        "internalType": "struct AnchorVaultReader.TicketPage",
         "components": [
           {
             "name": "meta",
             "type": "tuple",
-            "internalType": "struct PremiumReader.PageMeta",
+            "internalType": "struct AnchorVaultReader.PageMeta",
             "components": [
               {
                 "name": "snapshotBlock",
@@ -1547,7 +3340,7 @@ export const premiumReaderAbi = [
           {
             "name": "items",
             "type": "tuple[]",
-            "internalType": "struct PremiumReader.TicketSnapshot[]",
+            "internalType": "struct AnchorVaultReader.TicketSnapshot[]",
             "components": [
               {
                 "name": "id",
@@ -1557,12 +3350,32 @@ export const premiumReaderAbi = [
               {
                 "name": "record",
                 "type": "tuple",
-                "internalType": "struct PremiumVaultStorage.Ticket",
+                "internalType": "struct AnchorVaultStorage.Ticket",
                 "components": [
                   {
                     "name": "owner",
                     "type": "address",
                     "internalType": "address"
+                  },
+                  {
+                    "name": "stakeDay",
+                    "type": "uint32",
+                    "internalType": "uint32"
+                  },
+                  {
+                    "name": "firstReleaseAt",
+                    "type": "uint64",
+                    "internalType": "uint64"
+                  },
+                  {
+                    "name": "cycleBps",
+                    "type": "uint16",
+                    "internalType": "uint16"
+                  },
+                  {
+                    "name": "tgeBps",
+                    "type": "uint16",
+                    "internalType": "uint16"
                   },
                   {
                     "name": "lockId",
@@ -1580,42 +3393,12 @@ export const premiumReaderAbi = [
                     "internalType": "uint256"
                   },
                   {
-                    "name": "dividendPaid",
+                    "name": "stakeRate",
                     "type": "uint256",
                     "internalType": "uint256"
                   },
                   {
-                    "name": "stakedAt",
-                    "type": "uint64",
-                    "internalType": "uint64"
-                  },
-                  {
-                    "name": "firstReleaseAt",
-                    "type": "uint64",
-                    "internalType": "uint64"
-                  },
-                  {
-                    "name": "tgeBps",
-                    "type": "uint16",
-                    "internalType": "uint16"
-                  },
-                  {
-                    "name": "cycleBps",
-                    "type": "uint16",
-                    "internalType": "uint16"
-                  },
-                  {
-                    "name": "stakeDay",
-                    "type": "uint32",
-                    "internalType": "uint32"
-                  },
-                  {
-                    "name": "settled",
-                    "type": "bool",
-                    "internalType": "bool"
-                  },
-                  {
-                    "name": "stakeRate",
+                    "name": "dividendPaid",
                     "type": "uint256",
                     "internalType": "uint256"
                   }
@@ -1624,7 +3407,7 @@ export const premiumReaderAbi = [
               {
                 "name": "state",
                 "type": "tuple",
-                "internalType": "struct PremiumVaultStorage.DynamicTicketState",
+                "internalType": "struct AnchorVaultStorage.DynamicTicketState",
                 "components": [
                   {
                     "name": "locked",
@@ -1637,12 +3420,12 @@ export const premiumReaderAbi = [
                     "internalType": "uint256"
                   },
                   {
-                    "name": "unclaimedPrincipal",
+                    "name": "principalClaimed",
                     "type": "uint256",
                     "internalType": "uint256"
                   },
                   {
-                    "name": "principalClaimed",
+                    "name": "unclaimedPrincipal",
                     "type": "uint256",
                     "internalType": "uint256"
                   },
@@ -1688,7 +3471,7 @@ export const premiumReaderAbi = [
           {
             "name": "pageDividends",
             "type": "tuple",
-            "internalType": "struct PremiumReader.PageDividendTotals",
+            "internalType": "struct AnchorVaultReader.PageDividendTotals",
             "components": [
               {
                 "name": "earned",
@@ -1710,7 +3493,7 @@ export const premiumReaderAbi = [
           {
             "name": "pagePrincipal",
             "type": "tuple",
-            "internalType": "struct PremiumReader.PagePrincipalTotals",
+            "internalType": "struct AnchorVaultReader.PagePrincipalTotals",
             "components": [
               {
                 "name": "principal",
@@ -1764,7 +3547,7 @@ export const premiumReaderAbi = [
     "name": "vaultMeta",
     "inputs": [
       {
-        "name": "vaultAddr",
+        "name": "",
         "type": "address",
         "internalType": "address"
       }
@@ -1773,7 +3556,7 @@ export const premiumReaderAbi = [
       {
         "name": "",
         "type": "tuple",
-        "internalType": "struct IPremiumReaderTypes.VaultMeta",
+        "internalType": "struct IAnchorReaderTypes.VaultMeta",
         "components": [
           {
             "name": "taxToken",
@@ -1851,7 +3634,7 @@ export const premiumReaderAbi = [
             "internalType": "uint256"
           },
           {
-            "name": "spotPremiumPriceX18",
+            "name": "spotAnchorPriceX18",
             "type": "uint256",
             "internalType": "uint256"
           },
@@ -1901,22 +3684,7 @@ export const premiumReaderAbi = [
             "internalType": "address"
           },
           {
-            "name": "referralQuoteBudget",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
             "name": "referralPool",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "referralBuySpend",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "referralBuyPoolLimit",
             "type": "uint256",
             "internalType": "uint256"
           },
@@ -1932,140 +3700,21 @@ export const premiumReaderAbi = [
   },
   {
     "type": "function",
-    "name": "directChildrenPage",
-    "inputs": [
-      {
-        "name": "vaultAddr",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "owner",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "offset",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "limit",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
+    "name": "viewHelper",
+    "inputs": [],
     "outputs": [
       {
-        "name": "out",
-        "type": "tuple",
-        "internalType": "struct PremiumReader.ChildrenPage",
-        "components": [
-          {
-            "name": "meta",
-            "type": "tuple",
-            "internalType": "struct PremiumReader.PageMeta",
-            "components": [
-              {
-                "name": "snapshotBlock",
-                "type": "uint256",
-                "internalType": "uint256"
-              },
-              {
-                "name": "snapshotTimestamp",
-                "type": "uint256",
-                "internalType": "uint256"
-              },
-              {
-                "name": "offset",
-                "type": "uint256",
-                "internalType": "uint256"
-              },
-              {
-                "name": "limit",
-                "type": "uint256",
-                "internalType": "uint256"
-              },
-              {
-                "name": "nextOffset",
-                "type": "uint256",
-                "internalType": "uint256"
-              },
-              {
-                "name": "total",
-                "type": "uint256",
-                "internalType": "uint256"
-              },
-              {
-                "name": "hasMore",
-                "type": "bool",
-                "internalType": "bool"
-              }
-            ]
-          },
-          {
-            "name": "items",
-            "type": "tuple[]",
-            "internalType": "struct PremiumReader.ChildView[]",
-            "components": [
-              {
-                "name": "child",
-                "type": "address",
-                "internalType": "address"
-              },
-              {
-                "name": "stats",
-                "type": "tuple",
-                "internalType": "struct PremiumVaultStorage.UserStats",
-                "components": [
-                  {
-                    "name": "locked",
-                    "type": "uint256",
-                    "internalType": "uint256"
-                  },
-                  {
-                    "name": "principalClaimed",
-                    "type": "uint256",
-                    "internalType": "uint256"
-                  },
-                  {
-                    "name": "redeemedToken",
-                    "type": "uint256",
-                    "internalType": "uint256"
-                  },
-                  {
-                    "name": "redeemedQuote",
-                    "type": "uint256",
-                    "internalType": "uint256"
-                  },
-                  {
-                    "name": "dividendPaid",
-                    "type": "uint256",
-                    "internalType": "uint256"
-                  },
-                  {
-                    "name": "referralAccrued",
-                    "type": "uint256",
-                    "internalType": "uint256"
-                  },
-                  {
-                    "name": "referralPaid",
-                    "type": "uint256",
-                    "internalType": "uint256"
-                  }
-                ]
-              },
-              {
-                "name": "isQualifiedInviter",
-                "type": "bool",
-                "internalType": "bool"
-              }
-            ]
-          }
-        ]
+        "name": "",
+        "type": "address",
+        "internalType": "address"
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "error",
+    "name": "InvalidHelper",
+    "inputs": []
   },
   {
     "type": "error",
@@ -2082,6 +3731,37 @@ export const premiumReaderAbi = [
         "internalType": "address"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "NotGuardian",
+    "inputs": [
+      {
+        "name": "caller",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "RescueInsufficientBalance",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "RescueInvalidAmount",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "RescueNativeFailed",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "RescueZeroAddress",
+    "inputs": []
   },
   {
     "type": "error",

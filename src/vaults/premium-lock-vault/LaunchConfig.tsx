@@ -415,9 +415,9 @@ export default function PremiumLockVaultLaunchConfig({
 
   const [playing, setPlaying] = useState(true);
 
-  const [floorPct, setFloorPct] = useState("65");
-  const [dividendPct, setDividendPct] = useState("30");
-  const [buybackPct, setBuybackPct] = useState("0");
+  const [floorPct, setFloorPct] = useState("55");
+  const [dividendPct, setDividendPct] = useState("25");
+  const [buybackPct, setBuybackPct] = useState("15");
   const [referralPct, setReferralPct] = useState("5");
 
   const [lockDays, setLockDays] = useState("100");
@@ -455,7 +455,7 @@ export default function PremiumLockVaultLaunchConfig({
       fieldInvalid.dividendFundBps = true;
       errors.push(t("launchConfig.errors.dividendPositive"));
     }
-    if (buybackBps === null || buybackBps < 0 || buybackBps > BPS_TOTAL) {
+    if (buybackBps === null || buybackBps < 100 || buybackBps > BPS_TOTAL) {
       fieldInvalid.buybackFundBps = true;
       errors.push(t("launchConfig.errors.buybackRange"));
     }
@@ -495,25 +495,23 @@ export default function PremiumLockVaultLaunchConfig({
     }
     const minStakeWei = minStakeWeiBig !== null ? minStakeWeiBig.toString() : null;
 
-    const buybackEnabled = (buybackBps ?? 0) > 0;
+    const buybackEnabled = true;
     let resolvedBuyInterval = 0;
     let resolvedPurchaseReserveBps = 0;
-    if (buybackEnabled) {
-      const parsedInterval = parseUint16Int(buyInterval);
-      if (parsedInterval === null || parsedInterval < 10 || parsedInterval > 3600) {
-        fieldInvalid.buyIntervalSeconds = true;
-        errors.push(t("launchConfig.errors.buyInterval"));
-      } else {
-        resolvedBuyInterval = parsedInterval;
-      }
+    const parsedInterval = parseUint16Int(buyInterval);
+    if (parsedInterval === null || parsedInterval < 10 || parsedInterval > 3600) {
+      fieldInvalid.buyIntervalSeconds = true;
+      errors.push(t("launchConfig.errors.buyInterval"));
+    } else {
+      resolvedBuyInterval = parsedInterval;
+    }
 
-      const parsedReserve = parsePercentToBps(purchaseReservePct);
-      if (parsedReserve === null || parsedReserve < 100 || parsedReserve > BPS_TOTAL) {
-        fieldInvalid.purchaseReserveBps = true;
-        errors.push(t("launchConfig.errors.purchaseReserve"));
-      } else {
-        resolvedPurchaseReserveBps = parsedReserve;
-      }
+    const parsedReserve = parsePercentToBps(purchaseReservePct);
+    if (parsedReserve === null || parsedReserve < 100 || parsedReserve > BPS_TOTAL) {
+      fieldInvalid.purchaseReserveBps = true;
+      errors.push(t("launchConfig.errors.purchaseReserve"));
+    } else {
+      resolvedPurchaseReserveBps = parsedReserve;
     }
 
     const referralEnabled = (referralBps ?? 0) > 0;
@@ -694,37 +692,6 @@ export default function PremiumLockVaultLaunchConfig({
     return Number.isInteger(pct) ? String(pct) : pct.toFixed(2).replace(/0+$/, "");
   };
 
-  const handleToggleBuyback = () => {
-    if (evaluation.buybackEnabled) {
-      const nextFloor = Math.min(BPS_TOTAL, evaluation.floorBps + evaluation.buybackBps);
-      setFloorPct(formatBpsToInput(nextFloor));
-      setBuybackPct("0");
-      setBuyInterval("0");
-      setPurchaseReservePct("0");
-    } else {
-      const free = Math.max(0, BPS_TOTAL - evaluation.totalBps);
-      let need = Math.max(0, 1500 - free);
-      const takeFloor = Math.min(evaluation.floorBps, need);
-      need -= takeFloor;
-      const takeDividend = Math.min(evaluation.dividendBps, need);
-      need -= takeDividend;
-      const takeRef = Math.min(evaluation.referralBps, need);
-      need -= takeRef;
-      const allocated = Math.min(1500, free) + takeFloor + takeDividend + takeRef;
-      setFloorPct(formatBpsToInput(evaluation.floorBps - takeFloor));
-      setDividendPct(formatBpsToInput(evaluation.dividendBps - takeDividend));
-      setReferralPct(formatBpsToInput(evaluation.referralBps - takeRef));
-      if (takeRef > 0 && takeRef === evaluation.referralBps) {
-        setRootInviter("");
-        setReferralGen1Pct("0");
-        setReferralGen2Pct("0");
-      }
-      setBuybackPct(formatBpsToInput(allocated > 0 ? allocated : 1500));
-      setBuyInterval("60");
-      setPurchaseReservePct("10");
-    }
-  };
-
   const handleToggleReferral = () => {
     if (evaluation.referralEnabled) {
       const nextFloor = Math.min(BPS_TOTAL, evaluation.floorBps + evaluation.referralBps);
@@ -740,16 +707,14 @@ export default function PremiumLockVaultLaunchConfig({
       need -= takeFloor;
       const takeDividend = Math.min(evaluation.dividendBps, need);
       need -= takeDividend;
-      const takeBuyback = Math.min(evaluation.buybackBps, need);
+      // AnchorConfig enforces buybackFundBps >= 100 (1% minimum).
+      const buybackSpare = Math.max(0, evaluation.buybackBps - 100);
+      const takeBuyback = Math.min(buybackSpare, need);
       need -= takeBuyback;
       const allocated = Math.min(500, free) + takeFloor + takeDividend + takeBuyback;
       setFloorPct(formatBpsToInput(evaluation.floorBps - takeFloor));
       setDividendPct(formatBpsToInput(evaluation.dividendBps - takeDividend));
       setBuybackPct(formatBpsToInput(evaluation.buybackBps - takeBuyback));
-      if (takeBuyback > 0 && takeBuyback === evaluation.buybackBps) {
-        setBuyInterval("0");
-        setPurchaseReservePct("0");
-      }
       setReferralPct(formatBpsToInput(allocated > 0 ? allocated : 500));
       if ((parsePercentToBps(referralGen1Pct) ?? 0) === 0 && (parsePercentToBps(referralGen2Pct) ?? 0) === 0) {
         setReferralGen1Pct(DEFAULT_REFERRAL_GEN1_PCT);
@@ -839,31 +804,19 @@ export default function PremiumLockVaultLaunchConfig({
       value: buybackPct,
       otherBps: evaluation.floorBps + evaluation.dividendBps + evaluation.referralBps,
       onInputChange: (v: string) =>
-        clampPoolInput(v, evaluation.floorBps + evaluation.dividendBps + evaluation.referralBps, (next) => {
-          setBuybackPct(next);
-          if ((parsePercentToBps(next) ?? 0) > 0) {
-            if ((parseUint16Int(buyInterval) ?? 0) < 10) setBuyInterval("60");
-            if ((parsePercentToBps(purchaseReservePct) ?? 0) < 100) setPurchaseReservePct("10");
-          }
-        }),
-      onSliderChange: (v: string) =>
-        clampPoolSlider(v, evaluation.floorBps + evaluation.dividendBps + evaluation.referralBps, (next) => {
-          setBuybackPct(next);
-          const nextBps = parsePercentToBps(next) ?? 0;
-          if (nextBps === 0) {
-            setBuyInterval("0");
-            setPurchaseReservePct("0");
-          } else {
-            if ((parseUint16Int(buyInterval) ?? 0) < 10) setBuyInterval("60");
-            if ((parsePercentToBps(purchaseReservePct) ?? 0) < 100) setPurchaseReservePct("10");
-          }
-        }),
+        clampPoolInput(v, evaluation.floorBps + evaluation.dividendBps + evaluation.referralBps, setBuybackPct),
+      onSliderChange: (v: string) => {
+        const parsed = Math.max(100, parsePercentToBps(v) ?? 100);
+        const maxBps = Math.max(100, BPS_TOTAL - (evaluation.floorBps + evaluation.dividendBps + evaluation.referralBps));
+        setBuybackPct(formatBpsToInput(Math.min(parsed, maxBps)));
+      },
+      minSlider: 1,
       bps: evaluation.buybackBps,
       invalid: Boolean(evaluation.fieldInvalid.buybackFundBps || evaluation.fieldInvalid.totalBps),
       color: "#b6c7ff",
       glow: "rgba(182, 199, 255, 0.45)",
       accentText: vaultInk.buyback,
-      placeholder: "0",
+      placeholder: "15",
     },
     {
       key: "referralFundBps",
@@ -1029,10 +982,6 @@ export default function PremiumLockVaultLaunchConfig({
                             onChange={(e) => pool.onInputChange(e.target.value)}
                             onBlur={(e) => {
                               // Wait for the complete percentage, including fractional values like 0.5.
-                              if (pool.key === "buybackFundBps" && parsePercentToBps(e.target.value) === 0) {
-                                setBuyInterval("0");
-                                setPurchaseReservePct("0");
-                              }
                               if (pool.key === "referralFundBps" && parsePercentToBps(e.target.value) === 0) {
                                 setRootInviter("");
                                 setReferralGen1Pct("0");
@@ -1086,7 +1035,7 @@ export default function PremiumLockVaultLaunchConfig({
 
                         <input
                           type="range"
-                          min={0}
+                          min={"minSlider" in pool ? pool.minSlider : 0}
                           max={100}
                           step={1}
                           value={sliderPct}
@@ -1230,30 +1179,12 @@ export default function PremiumLockVaultLaunchConfig({
                     {t("launchConfig.sections.buyback.title")}
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleToggleBuyback}
-                  className={evaluation.buybackEnabled ? toggleOnBtn : toggleOffBtn}
-                >
-                  {t(
-                    evaluation.buybackEnabled
-                      ? "launchConfig.states.moduleOn"
-                      : "launchConfig.states.moduleOff",
-                  )}
-                </button>
+                <span className="inline-flex h-7 shrink-0 whitespace-nowrap items-center rounded-full border border-[#b6c7ff]/45 bg-[#b6c7ff]/14 px-3 text-xs font-semibold text-[#dbe5ff]">
+                  {t("launchConfig.states.moduleRequired")}
+                </span>
               </div>
 
-              {!evaluation.buybackEnabled ? (
-                <p className="rounded-xl border border-white/[0.14] bg-[#060814]/88 px-3.5 py-2.5 text-xs leading-5 text-[#d4ddf2]">
-                  {t("launchConfig.sections.buyback.disabledHint")}
-                </p>
-              ) : null}
-
-              <div
-                className={`grid grid-cols-1 gap-3.5 sm:grid-cols-2 ${
-                  evaluation.buybackEnabled ? "" : "opacity-80"
-                }`}
-              >
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <label className="block space-y-1.5">
                   <span className="text-[13px] font-medium text-[#f3f6ff]">
                     {t("launchConfig.fields.buyIntervalSeconds.label")}

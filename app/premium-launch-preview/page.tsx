@@ -44,7 +44,7 @@ export default function PremiumLaunchConfigLocalPreviewPage() {
   );
 
   const factoryAddress = (manifest.match.bindings[0]?.factoryAddress ??
-    "0x88d949b4d4d9deDDE91581132503060F769c80d1") as `0x${string}`;
+    "0xe8101B68429Db65e4E47484d3AC7Fa3c68E88aAB") as `0x${string}`;
 
   const onChange = useCallback((next: VaultLaunchConfigResult) => {
     setRawResult(next);

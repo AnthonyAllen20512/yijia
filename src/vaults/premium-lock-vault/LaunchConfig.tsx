@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Flame, Layers, Lock, ShieldCheck, Sliders, Users } from "lucide-react";
 import { parseUnits } from "viem";
 import type { VaultLaunchConfigComponentProps, VaultLaunchConfigSummaryItem } from "@/src/sdk";
@@ -10,7 +10,8 @@ import { Alert, StatusBadge } from "@/src/ui";
 const BPS_TOTAL = 10_000;
 const FIXED_REFERRAL_GEN1_BPS = 1_000; // Fixed 10%
 const FIXED_REFERRAL_GEN2_BPS = 500; // Fixed 5%
-const DEAD_ADDRESS = "0x000000000000000000000000000000000000dead";
+// Reserved uint160 value in PremiumConfig.normalize. Only used to reject form input.
+const DEAD_INVITER = 0xDEADn;
 const MAX_UINT256 = (1n << 256n) - 1n;
 
 // Shared Institutional Pro Desk styling aligned with Component.tsx
@@ -323,7 +324,10 @@ export default function PremiumLockVaultLaunchConfig({
   messages,
   onChange,
 }: VaultLaunchConfigComponentProps) {
-  const t = (key: string, vars?: Record<string, string | number>) => formatMsg(messages, key, vars);
+  const t = useCallback(
+    (key: string, vars?: Record<string, string | number>) => formatMsg(messages, key, vars),
+    [messages],
+  );
 
   const [floorPct, setFloorPct] = useState("65");
   const [dividendPct, setDividendPct] = useState("30");
@@ -424,13 +428,8 @@ export default function PremiumLockVaultLaunchConfig({
     let resolvedRootInviter: string = ZERO_ADDRESS;
     if (referralEnabled) {
       const trimmedRoot = rootInviter.trim();
-      const lowerRoot = trimmedRoot.toLowerCase();
-      if (
-        trimmedRoot.length === 0 ||
-        !isValidAddress(trimmedRoot) ||
-        lowerRoot === ZERO_ADDRESS.toLowerCase() ||
-        lowerRoot === DEAD_ADDRESS
-      ) {
+      const inviterId = isValidAddress(trimmedRoot) ? BigInt(trimmedRoot) : null;
+      if (inviterId === null || inviterId === 0n || inviterId === DEAD_INVITER) {
         fieldInvalid.rootInviter = true;
         errors.push(t("launchConfig.errors.rootInviter"));
       } else {
@@ -550,12 +549,12 @@ export default function PremiumLockVaultLaunchConfig({
     dividendPct,
     floorPct,
     lockDays,
-    messages,
     minStake,
     premiumPct,
     purchaseReservePct,
     referralPct,
     rootInviter,
+    t,
     tokenLabel,
   ]);
 
@@ -593,6 +592,7 @@ export default function PremiumLockVaultLaunchConfig({
       setFloorPct(formatBpsToInput(evaluation.floorBps - takeFloor));
       setDividendPct(formatBpsToInput(evaluation.dividendBps - takeDividend));
       setReferralPct(formatBpsToInput(evaluation.referralBps - takeRef));
+      if (takeRef > 0 && takeRef === evaluation.referralBps) setRootInviter("");
       setBuybackPct(formatBpsToInput(allocated > 0 ? allocated : 1500));
       setBuyInterval("60");
       setPurchaseReservePct("10");
@@ -710,7 +710,10 @@ export default function PremiumLockVaultLaunchConfig({
       onInputChange: (v: string) =>
         clampPoolInput(v, evaluation.floorBps + evaluation.dividendBps + evaluation.buybackBps, setReferralPct),
       onSliderChange: (v: string) =>
-        clampPoolSlider(v, evaluation.floorBps + evaluation.dividendBps + evaluation.buybackBps, setReferralPct),
+        clampPoolSlider(v, evaluation.floorBps + evaluation.dividendBps + evaluation.buybackBps, (next) => {
+          setReferralPct(next);
+          if (parsePercentToBps(next) === 0) setRootInviter("");
+        }),
       bps: evaluation.referralBps,
       invalid: Boolean(evaluation.fieldInvalid.referralFundBps || evaluation.fieldInvalid.totalBps),
       color: "#e879f9",
@@ -836,6 +839,12 @@ export default function PremiumLockVaultLaunchConfig({
                           inputMode="decimal"
                           value={pool.value}
                           onChange={(e) => pool.onInputChange(e.target.value)}
+                          onBlur={(e) => {
+                            // Wait for the complete percentage, including fractional values like 0.5.
+                            if (pool.key === "referralFundBps" && parsePercentToBps(e.target.value) === 0) {
+                              setRootInviter("");
+                            }
+                          }}
                           placeholder={pool.placeholder}
                           aria-label={pool.label}
                           aria-invalid={pool.invalid}
@@ -1110,25 +1119,39 @@ export default function PremiumLockVaultLaunchConfig({
                   {t("launchConfig.sections.referral.title")}
                 </h3>
               </div>
-              <div className="flex items-center gap-2">
-                {evaluation.referralEnabled ? (
-                  <span className="whitespace-nowrap rounded-md border border-[#e879f9]/30 bg-[#e879f9]/10 px-2 py-0.5 text-[11px] font-medium tabular-nums text-[#f0abfc]">
-                    {t("launchConfig.sections.referral.fixedBadge")}
-                  </span>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={handleToggleReferral}
-                  className={evaluation.referralEnabled ? chipBtnActive : chipBtn}
-                >
-                  {t(
-                    evaluation.referralEnabled
-                      ? "launchConfig.states.moduleOn"
-                      : "launchConfig.states.moduleOff",
-                  )}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={handleToggleReferral}
+                className={evaluation.referralEnabled ? chipBtnActive : chipBtn}
+              >
+                {t(evaluation.referralEnabled ? "launchConfig.states.moduleOn" : "launchConfig.states.moduleOff")}
+              </button>
             </div>
+
+            {/* Both rates follow the same pool switch. Neither can be changed independently. */}
+            <div className="grid grid-cols-2 gap-3">
+              {([
+                ["referralGen1Bps", FIXED_REFERRAL_GEN1_BPS, "launchConfig.fields.referralGen1Bps.label"],
+                ["referralGen2Bps", FIXED_REFERRAL_GEN2_BPS, "launchConfig.fields.referralGen2Bps.label"],
+              ] as const).map(([field, bps, label]) => (
+                <label key={field} className="min-w-0 space-y-1.5">
+                  <span className="block text-xs font-medium text-[#cbd5e1]">{t(label)}</span>
+                  <select
+                    className={fieldShell + " w-full cursor-pointer text-sm font-semibold text-[#f0abfc]"}
+                    name={field}
+                    data-launch-config-unit="human"
+                    value={evaluation.referralEnabled ? bps / 100 : 0}
+                    onChange={(event) => {
+                      if ((event.target.value !== "0") !== evaluation.referralEnabled) handleToggleReferral();
+                    }}
+                  >
+                    <option value={bps / 100}>{formatBpsPercent(bps)}</option>
+                    <option value="0">{t("launchConfig.sections.referral.offChoice")}</option>
+                  </select>
+                </label>
+              ))}
+            </div>
+            <p className="text-xs leading-5 text-[#aab8cf]">{t("launchConfig.sections.referral.linkedHint")}</p>
 
             {!evaluation.referralEnabled ? (
               <p className="rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-xs leading-5 text-[#8b98b1]">

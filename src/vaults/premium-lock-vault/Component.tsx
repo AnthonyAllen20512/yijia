@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, ChevronDown, Flame, Lock, Plus, RefreshCw, Wallet } from "lucide-react";
-import { decodeErrorResult, encodeAbiParameters, formatUnits, parseAbiParameters, type Hex } from "viem";
-import type { Address, VaultComponentProps } from "@/src/sdk";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ArrowUpRight, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3, Info, Lock, Pause, Play, Plus, RefreshCw, Wallet, X } from "lucide-react";
+import { decodeErrorResult, encodeAbiParameters, formatUnits, parseAbiParameters, type ContractFunctionArgs, type ContractFunctionName, type ContractFunctionReturnType, type Hex } from "viem";
+import type { Address, FlapVaultSdk, VaultComponentProps } from "@/src/sdk";
 import {
   ZERO_ADDRESS,
   erc20Abi,
+  getTxErrorKind,
   handleTxError,
   isActionAvailableForPhase,
   isValidAddress,
@@ -17,25 +18,71 @@ import {
 import { AddressLink, Alert, StatusBadge } from "@/src/ui";
 import { oracleErrorAbi, premiumReaderAbi, premiumVaultAbi } from "./VaultABI";
 
-const PREMIUM_READER_BY_CHAIN: Record<number, Address> = {
-  56: "0x00f469c5fee0504457fbf85fc7b4433edcfa8bb7",
-  97: "0x1A2Dc125FB57913c5e7A0B4c4682311F319a2360",
-};
+// These are the two fixed external contracts declared in manifest.match.bindings.
+const BSC_READER = "0x00f469c5fee0504457fbf85fc7b4433edcfa8bb7";
+const BSC_TESTNET_READER = "0x1A2Dc125FB57913c5e7A0B4c4682311F319a2360";
 
-function resolvePremiumReader(chainId: number): Address | undefined {
-  return PREMIUM_READER_BY_CHAIN[chainId];
+function resolvePremiumReader(context: FlapVaultSdk["context"]) {
+  const { chainId, factoryAddress, manifest } = context;
+  const expected = chainId === 56 ? BSC_READER : chainId === 97 ? BSC_TESTNET_READER : undefined;
+  if (!expected || !factoryAddress) return undefined;
+  const bindings = manifest?.match?.bindings?.filter(item =>
+    item.chainId === chainId && item.factoryAddress?.toLowerCase() === factoryAddress.toLowerCase());
+  if (bindings?.length !== 1) return undefined;
+  const readers = bindings[0].externalContracts?.filter(item => item.label === "PremiumReader");
+  return readers?.length === 1 && readers[0].address.toLowerCase() === expected.toLowerCase()
+    ? expected : undefined;
+}
+
+type ReaderMethod = ContractFunctionName<typeof premiumReaderAbi, "view">;
+
+async function readPremium<Name extends ReaderMethod>(
+  sdk: FlapVaultSdk,
+  functionName: Name,
+  args: ContractFunctionArgs<typeof premiumReaderAbi, "view", Name> & readonly unknown[],
+) {
+  type Result = ContractFunctionReturnType<typeof premiumReaderAbi, "view", Name>;
+  const reader = resolvePremiumReader(sdk.context);
+  if (reader === BSC_READER) {
+    return readerDeadline(sdk.readContract<Result>({
+      contract: "PremiumReader",
+      address: BSC_READER,
+      abi: premiumReaderAbi,
+      functionName,
+      args: [...args],
+    }));
+  }
+  if (reader === BSC_TESTNET_READER) {
+    return readerDeadline(sdk.readContract<Result>({
+      contract: "PremiumReader",
+      address: BSC_TESTNET_READER,
+      abi: premiumReaderAbi,
+      functionName,
+      args: [...args],
+    }));
+  }
+  throw new Error("Missing PremiumReader binding");
 }
 
 function releaseCycleSeconds(chainId: number): number {
   return chainId === 97 ? 60 : DAY_SECONDS;
 }
 const TICKETS_PAGE_SIZE = 5;
+type TicketFilter = "all" | "open" | "settled";
+const MAX_ACTIVE_STAKES = 20;
 const BPS_DENOM = 10_000n;
 const ONE_E18 = 10n ** 18n;
 const DAY_SECONDS = 86_400;
 const PRESET_PERCENTS = [25, 50, 75, 100] as const;
 const PREPARE_TIMEOUT_MS = 15_000;
 const SIMULATE_TIMEOUT_MS = 25_000;
+const READ_TIMEOUT_MS = 15_000;
+const WALLET_TIMEOUT_MS = 90_000;
+const RECEIPT_TIMEOUT_MS = 185_000;
+
+function readerDeadline<T>(result: Promise<T>) {
+  return withTimeout(result, READ_TIMEOUT_MS, "PREMIUM_READER_TIMEOUT");
+}
 
 function withTimeout<T>(promise: Promise<T>, ms: number, code: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -67,11 +114,54 @@ type WriteActionKey = Exclude<ActionBusyKey, null | "recheck">;
 type TxStage = "preparing" | "simulating" | "signing" | "confirming" | "syncing" | null;
 
 interface PendingTxRecord {
-  hash: Address;
+  scope: string;
+  hash?: Hex;
   action: WriteActionKey;
   kind: "approve" | "action";
-  status: "confirming" | "unknown" | "confirmed_syncing";
-  syncDetail?: string;
+  status: "signing" | "submission_unknown" | "confirming" | "unknown" | "confirmed_syncing" | "reverted";
+  unresolved?: boolean;
+  block?: bigint;
+  target: InjectTargetKey;
+  amount: bigint;
+  before: bigint;
+  message: string;
+}
+
+// Vault packages cannot use browser storage. Retain only in-flight actions in
+// this host module, including when a route unmounts and later mounts again.
+const transactions = new Map<string, PendingTxRecord>();
+const listeners = new Set<() => void>();
+function saveTransaction(tx: PendingTxRecord, patch?: Partial<PendingTxRecord>) {
+  const key = tx.scope + ":" + tx.action;
+  if (transactions.get(key) !== tx) return;
+  if (patch) Object.assign(tx, patch);
+  else transactions.delete(key);
+  for (const listener of listeners) listener();
+}
+
+function conflicts(a: WriteActionKey, b: WriteActionKey) {
+  return a === b || (a === "redeem" && (b === "stake" || b === "claimPrincipal")) ||
+    (b === "redeem" && (a === "stake" || a === "claimPrincipal"));
+}
+
+function effectCounter(tx: PendingTxRecord, snap: VaultSnapshot): bigint {
+  if (tx.kind === "approve") return tx.action === "inject" ? snap.userQuoteAllowance : snap.userTokenAllowance;
+  switch (tx.action) {
+    case "stake": return BigInt(snap.totalTicketCount);
+    case "claimPrincipal": return snap.userPrincipalClaimed ?? 0n;
+    case "claimDividends": return snap.userDividendClaimed;
+    case "claimReferral": return snap.userReferralPaid;
+    case "redeem": return snap.userQuotaUsed;
+    case "inject": return (tx.target === "trigger" ? snap.triggerFunded : snap.injectedTotal) ?? 0n;
+  }
+}
+
+function readerCaughtUp(tx: PendingTxRecord, snap: VaultSnapshot) {
+  if (tx.block === undefined || snap.snapshotBlock < tx.block || snap.ticketPageMeta.snapshotBlock < tx.block) return false;
+  const observed = effectCounter(tx, snap);
+  if (tx.kind === "approve") return observed >= tx.amount;
+  if (tx.action === "inject") return observed >= tx.before + tx.amount;
+  return observed > tx.before;
 }
 
 interface InviterCheckState {
@@ -91,624 +181,234 @@ interface TicketPageMeta {
   hasMore: boolean;
 }
 
-// Institutional Pro Desk Palette (Translucent obsidian crystal glass letting the 3D motion backdrop shine clearly through)
-const sectionTitle = "min-w-0 text-[0.95rem] font-semibold tracking-tight text-[#f8fafc] [text-shadow:0_1px_10px_rgba(3,6,18,0.9)]";
-const glassPanel =
-  "min-w-0 rounded-xl border border-white/[0.15] bg-[#070b18]/50 shadow-[inset_0_1px_0_rgba(255,255,255,0.13),0_12px_34px_rgba(2,5,16,0.52)] backdrop-blur-[3px]";
-const glassSubtle =
-  "min-w-0 rounded-lg border border-white/[0.11] bg-[#050814]/46";
-const stakeCard =
-  "min-w-0 relative overflow-hidden rounded-xl border border-[#818cf8]/[0.32] bg-[#070b1a]/52 shadow-[inset_0_1px_0_rgba(165,180,252,0.22),0_16px_40px_rgba(2,5,18,0.56)] backdrop-blur-[3px]";
-const redeemCard =
-  "min-w-0 relative overflow-hidden rounded-xl border border-[#38bdf8]/[0.32] bg-[#070d1a]/52 shadow-[inset_0_1px_0_rgba(125,211,252,0.22),0_16px_40px_rgba(2,5,18,0.56)] backdrop-blur-[3px]";
+// Use the same accent for each amount in the overview, form and order history.
+const vaultInk = {
+  stake: "text-[#86d4ff]",
+  floor: "text-[#ffd18b]",
+  dividend: "text-[#70e7ba]",
+  referral: "text-[#e3c9ff]",
+  buyback: "text-[#b6c7ff]",
+  label: "text-[#abb6ce]",
+  unit: "text-[#b3bfd9]",
+} as const;
 
-// Crisp Pro Desk Action Buttons
-const violetActionBtn =
-  "inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#818cf8]/60 bg-[linear-gradient(180deg,#6366f1_0%,#4f46e5_100%)] px-4 text-sm font-semibold tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.34),0_6px_22px_rgba(79,70,229,0.42)] transition hover:brightness-110 active:scale-[0.99] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#818cf8] disabled:cursor-not-allowed disabled:border-white/[0.12] disabled:bg-none disabled:bg-[#111728]/75 disabled:text-[#7c8aa5] disabled:shadow-none";
-const pearlActionBtn =
-  "inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/85 bg-[linear-gradient(180deg,#ffffff_0%,#e2e8f0_100%)] px-4 text-sm font-semibold tracking-wide text-[#090d14] shadow-[inset_0_1px_0_rgba(255,255,255,1),0_6px_22px_rgba(255,255,255,0.20)] transition hover:brightness-95 active:scale-[0.99] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:border-white/[0.12] disabled:bg-none disabled:bg-[#111728]/75 disabled:text-[#7c8aa5] disabled:shadow-none";
-const compactPearlBtn =
-  "inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/80 bg-[linear-gradient(180deg,#f8fafc_0%,#e2e8f0_100%)] px-4 text-sm font-semibold text-[#090d14] shadow-[inset_0_1px_0_rgba(255,255,255,0.95)] transition hover:brightness-95 active:scale-[0.99] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:border-white/[0.12] disabled:bg-none disabled:bg-[#111728]/75 disabled:text-[#7c8aa5] disabled:shadow-none";
-const quietGlassBtn =
-  "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-white/[0.16] bg-white/[0.06] px-3.5 text-xs font-medium text-[#e2e8f0] transition hover:border-white/[0.32] hover:bg-white/[0.12] hover:text-white disabled:cursor-not-allowed disabled:opacity-45";
-const presetChipBtn =
-  "inline-flex h-8 items-center justify-center rounded-lg border border-white/[0.12] bg-[#070b18]/65 px-2 text-xs font-medium tabular-nums text-[#cbd5e1] transition hover:border-[#818cf8]/55 hover:bg-[#6366f1]/22 hover:text-white disabled:opacity-40";
+// Soften the moving highlight only behind labels that sit directly on the wave.
+const waveCaption = "relative isolate before:pointer-events-none before:absolute before:-inset-x-3 before:-inset-y-1 before:-z-10 before:rounded-lg before:bg-[#07091a]/75 before:blur-[6px]";
+const sectionTitle = "min-w-0 text-[15px] font-semibold tracking-wide text-[#f7f5ff]";
+const sectionHeading = "min-w-0 text-[17px] font-semibold tracking-tight text-[#f9f8ff] [text-shadow:0_1px_10px_#08091a]";
+const glassCard = "min-w-0 rounded-xl border border-white/[0.2] bg-[linear-gradient(128deg,rgba(26,30,51,0.42),rgba(8,10,24,0.35)_58%,rgba(15,18,36,0.42))] shadow-[inset_0_1px_1px_#ffffff30,0_8px_24px_#02030c38] backdrop-blur-xl backdrop-brightness-90 sm:backdrop-brightness-100 backdrop-saturate-125";
+const quadGrid = "grid min-w-0 grid-cols-2 gap-2 min-[380px]:gap-2.5 md:grid-cols-4 md:gap-3 lg:gap-4";
+const railTrack = "block w-full overflow-hidden rounded-full bg-white/20 shadow-[inset_0_0_0_1px_#ffffff1c]";
+const railLight = "block h-full rounded-full bg-current bg-[linear-gradient(93deg,#0b102c45,transparent_72%,#ffffff45)]";
+const actionButton = "inline-flex min-w-0 items-center justify-center gap-1 rounded-full border border-white/65 bg-[linear-gradient(#fcfdff,#dfe3ef_52%,#b5bcd3)] font-semibold leading-tight text-[#141829] shadow-[inset_0_1px_1px_#ffffffee,0_4px_17px_#d4d7ff40] transition hover:brightness-110 disabled:cursor-not-allowed disabled:border-white/25 disabled:bg-none disabled:bg-[#111426]/75 disabled:text-[#cfd4ea] disabled:shadow-none";
+const presetChipBtn = "inline-flex min-h-10 min-w-0 items-center justify-center rounded-lg border px-1 text-[12px] font-semibold tabular-nums transition-colors disabled:opacity-50 sm:min-h-9 lg:min-h-8 lg:min-w-[44px] lg:px-2";
+const metaRow = "flex min-w-0 flex-wrap items-baseline justify-between gap-x-1.5 gap-y-0.5 text-xs text-[#abb6ce] sm:text-[13px] [&_strong]:font-medium [&_strong]:text-[#f6f7ff]";
+const quietGlassBtn = "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-[#68637f] bg-white/[0.05] px-3 text-sm font-medium text-[#edeaff] transition hover:border-[#c1b6ff] hover:bg-white/[0.12] hover:text-white disabled:cursor-not-allowed disabled:opacity-60";
+const summaryPanel = `${glassCard} bg-[#090b1c]/55 p-3 [container-type:inline-size] sm:p-4 lg:p-5`;
+const metrics = "mt-3 lg:mt-4 lg:pt-4 grid min-w-0 gap-x-2 gap-y-3 border-t border-white/[0.15] pt-3 [@container(min-width:400px)]:gap-x-4";
+const pageButton = "inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg px-1.5 text-xs font-medium text-[#edefff] transition-colors hover:bg-white/10 focus-visible:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent";
+const claimButton = "inline-flex min-h-10 max-w-[50%] shrink-0 items-center justify-center gap-1 rounded-xl border px-2.5 text-xs [@container(min-width:380px)]:text-sm font-semibold transition-colors hover:border-white/70 disabled:cursor-not-allowed disabled:border-white/15 disabled:bg-white/5 disabled:text-[#98a4bd] sm:px-4";
 
-const barTrack = "overflow-hidden rounded-full bg-white/[0.10] ring-1 ring-inset ring-white/[0.06]";
-const iridescentBarFill =
-  "h-full rounded-full bg-[linear-gradient(90deg,#4f46e5_0%,#818cf8_50%,#38bdf8_100%)] shadow-[0_0_14px_rgba(56,189,248,0.65)] motion-safe:transition-[width] motion-safe:duration-500";
-
-// Animated 360° Orbiting Perimeter Border Beam (exact pixel-perimeter comet wrapping seamlessly around all 4 rounded sides)
-function TopLaserBeam({
-  color,
-  glowColor,
-  delayMs = 0,
-  durationMs = 24000,
-  radius = 12,
-}: {
-  color: string;
-  glowColor: string;
-  delayMs?: number;
-  durationMs?: number;
-  radius?: number;
-}) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const trailRef = useRef<SVGRectElement>(null);
-  const coreRef = useRef<SVGRectElement>(null);
-  const headRef = useRef<SVGRectElement>(null);
-  const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
-
-  useEffect(() => {
-    const el = hostRef.current;
-    if (!el) return;
-    const update = () => {
-      const rect = el.getBoundingClientRect();
-      const w = Math.round(rect.width);
-      const h = Math.round(rect.height);
-      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
-    };
-    update();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  const inset = 1;
-  const rectW = Math.max(0, size.w - inset * 2);
-  const rectH = Math.max(0, size.h - inset * 2);
-  const rx = Math.max(0, Math.min(radius - inset, Math.floor(Math.min(rectW, rectH) / 2)));
-  const perim =
-    rectW > 2 && rectH > 2
-      ? 2 * (rectW - 2 * rx + (rectH - 2 * rx)) + 2 * Math.PI * rx
-      : 0;
-  const trailLen = Math.max(48, Math.min(220, perim * 0.2));
-  const coreLen = Math.max(24, Math.min(110, perim * 0.1));
-  const headLen = Math.max(8, Math.min(26, perim * 0.025));
-
-  useEffect(() => {
-    if (perim <= 20) return;
-    const opts: KeyframeAnimationOptions = {
-      duration: durationMs,
-      delay: delayMs,
-      iterations: Infinity,
-      easing: "linear",
-    };
-    const coreLeadShift = trailLen - coreLen;
-    const headLeadShift = trailLen - headLen;
-    const trailAnim = trailRef.current?.animate(
-      [{ strokeDashoffset: "0px" }, { strokeDashoffset: `${-perim}px` }],
-      opts,
-    );
-    const coreAnim = coreRef.current?.animate(
-      [
-        { strokeDashoffset: `${-coreLeadShift}px` },
-        { strokeDashoffset: `${-(coreLeadShift + perim)}px` },
-      ],
-      opts,
-    );
-    const headAnim = headRef.current?.animate(
-      [
-        { strokeDashoffset: `${-headLeadShift}px` },
-        { strokeDashoffset: `${-(headLeadShift + perim)}px` },
-      ],
-      opts,
-    );
-    return () => {
-      trailAnim?.cancel();
-      coreAnim?.cancel();
-      headAnim?.cancel();
-    };
-  }, [coreLen, delayMs, durationMs, headLen, perim, trailLen]);
-
+function SilverMark() {
   return (
-    <div ref={hostRef} aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-[inherit]">
-      {perim > 20 ? (
-        <svg
-          width={size.w}
-          height={size.h}
-          viewBox={`0 0 ${size.w} ${size.h}`}
-          fill="none"
-          className="block h-full w-full"
-        >
-          {/* Subtle continuous ambient rim */}
-          <rect
-            x={inset}
-            y={inset}
-            width={rectW}
-            height={rectH}
-            rx={rx}
-            ry={rx}
-            stroke={color}
-            strokeOpacity={0.22}
-            strokeWidth={1}
-          />
-          {/* Soft glowing outer comet trail */}
-          <rect
-            ref={trailRef}
-            x={inset}
-            y={inset}
-            width={rectW}
-            height={rectH}
-            rx={rx}
-            ry={rx}
-            stroke={color}
-            strokeOpacity={0.48}
-            strokeWidth={2.6}
-            strokeLinecap="round"
-            strokeDasharray={`${trailLen.toFixed(1)} ${Math.max(1, perim - trailLen).toFixed(1)}`}
-            style={{ filter: `drop-shadow(0 0 6px ${glowColor})` }}
-          />
-          {/* Crisp neon beam core */}
-          <rect
-            ref={coreRef}
-            x={inset}
-            y={inset}
-            width={rectW}
-            height={rectH}
-            rx={rx}
-            ry={rx}
-            stroke={color}
-            strokeOpacity={0.92}
-            strokeWidth={1.6}
-            strokeLinecap="round"
-            strokeDasharray={`${coreLen.toFixed(1)} ${Math.max(1, perim - coreLen).toFixed(1)}`}
-            style={{ filter: `drop-shadow(0 0 4px ${color})` }}
-          />
-          {/* Smooth leading luminous tip */}
-          <rect
-            ref={headRef}
-            x={inset}
-            y={inset}
-            width={rectW}
-            height={rectH}
-            rx={rx}
-            ry={rx}
-            stroke="#ffffff"
-            strokeOpacity={0.92}
-            strokeWidth={1.5}
-            strokeLinecap="round"
-            strokeDasharray={`${headLen.toFixed(1)} ${Math.max(1, perim - headLen).toFixed(1)}`}
-            style={{ filter: `drop-shadow(0 0 5px ${color})` }}
-          />
-        </svg>
-      ) : null}
-    </div>
+    <svg viewBox="0 0 48 46" aria-hidden="true" className="h-full w-full">
+      <path fill="#eeeaff" d="M2 9Q22 23 33 4L40 4C29 20 15 26 2 9Z" />
+      <path fill="#bbaefa" d="M1 14Q16 34 35 12L45 1C39 16 17 42 1 14Z" />
+      <path fill="#e1dcff" d="M4 23C17 35 29 24 37 15Q45 7 47 7C38 21 24 45 4 23Z" />
+      <path fill="#ffffff" d="M8 31Q21 39 36 23L46 13C36 32 21 47 8 31Z" />
+      <path fill="#ada2f4" d="M14 39Q27 41 39 27C32 40 22 46 14 39Z" />
+    </svg>
   );
 }
 
-// High-Clarity Cinema-Grade 3D Motion Backdrop:
-// Flowing Luminous Aurora Waves + Crisp Advancing 3D Perspective Grid + Rotating Dual-Gyro Geodesic Vault Cores + 3D Constellation & Comets
-function ProGridCanvas() {
+function SilverCanvas({ playing }: { playing: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const veilRef = useRef<HTMLCanvasElement>(null);
+  const bloomRef = useRef<HTMLCanvasElement>(null);
+  const elapsed = useRef(0);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const veil = veilRef.current;
+    const bloom = bloomRef.current;
+    if (!canvas || !veil || !bloom) return;
 
-    let width = 1;
-    let height = 1;
-    let frameId = 0;
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const ink = veil.getContext("2d");
+    const glow = bloom.getContext("2d");
+    if (!ctx || !ink || !glow) return;
 
-    // 1. Build 3D Icosahedron (Geodesic Vault Core) vertices & edges
-    const phi = (1 + Math.sqrt(5)) / 2;
-    const rawVerts: [number, number, number][] = [
-      [-1, phi, 0], [1, phi, 0], [-1, -phi, 0], [1, -phi, 0],
-      [0, -1, phi], [0, 1, phi], [0, -1, -phi], [0, 1, -phi],
-      [phi, 0, -1], [phi, 0, 1], [-phi, 0, -1], [-phi, 0, 1],
-    ].map(([x, y, z]) => {
-      const len = Math.hypot(x, y, z);
-      return [x / len, y / len, z / len];
-    });
-    const icoEdges: [number, number][] = [];
-    for (let i = 0; i < rawVerts.length; i++) {
-      for (let j = i + 1; j < rawVerts.length; j++) {
-        const d = Math.hypot(
-          rawVerts[i][0] - rawVerts[j][0],
-          rawVerts[i][1] - rawVerts[j][1],
-          rawVerts[i][2] - rawVerts[j][2],
-        );
-        if (d < 1.15) icoEdges.push([i, j]);
-      }
-    }
+    const { sin, cos, pow, PI, hypot } = Math;
+    const N = 180;
+    let W = 0;
+    let H = 0;
+    let ratio = 1;
+    let visible = true;
+    let disposed = false;
+    let frame = 0;
+    let last: number | undefined;
 
-    // 2. Build 74 live 3D drifting constellation star nodes
-    interface StarNode {
-      x: number;
-      y: number;
-      z: number;
-      vx: number;
-      vy: number;
-      vz: number;
-      hue: "cyan" | "indigo" | "violet";
-      phase: number;
-    }
-    const hues: readonly ("cyan" | "indigo" | "violet")[] = ["cyan", "indigo", "violet"];
-    const nodes: StarNode[] = Array.from({ length: 74 }, (_, i) => {
-      const s1 = Math.sin(i * 12.9898) * 43758.5453;
-      const s2 = Math.sin(i * 78.233) * 24634.6345;
-      const s3 = Math.sin(i * 45.164) * 19532.1234;
-      const r1 = s1 - Math.floor(s1);
-      const r2 = s2 - Math.floor(s2);
-      const r3 = s3 - Math.floor(s3);
-      return {
-        x: (r1 - 0.5) * 2.5,
-        y: (r2 - 0.5) * 1.7,
-        z: 0.35 + r3 * 2.2,
-        vx: ((i % 7) - 3) * 0.022,
-        vy: ((i % 5) - 2) * 0.018,
-        vz: -0.045 - (i % 4) * 0.014,
-        hue: hues[i % 3],
-        phase: i * 0.87,
-      };
-    });
-
-    // 3. Shooting luminous meteors / energy arcs across the deep field
-    interface ShootingArc {
-      x: number;
-      y: number;
-      vx: number;
-      vy: number;
-      len: number;
-      color: string;
-    }
-    const arcs: ShootingArc[] = Array.from({ length: 9 }, (_, i) => ({
-      x: (i * 190) % 1300,
-      y: 50 + ((i * 135) % 800),
-      vx: 155 + (i % 4) * 42,
-      vy: -26 + (i % 3) * 20,
-      len: 140 + (i % 3) * 55,
-      color: i % 2 === 0 ? "#38bdf8" : "#c084fc",
-    }));
-
-    function syncSize() {
-      if (!canvas || !ctx) return;
-      const rect = canvas.getBoundingClientRect();
-      width = Math.max(1, Math.round(rect.width));
-      height = Math.max(1, Math.round(rect.height));
-      const dpr = Math.min(2, typeof window !== "undefined" ? window.devicePixelRatio || 1.5 : 1.5);
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
-
-    function rotate3D(x: number, y: number, z: number, rx: number, ry: number, rz: number): [number, number, number] {
-      const cy = Math.cos(ry), sy = Math.sin(ry);
-      const x1 = x * cy + z * sy;
-      const z1 = -x * sy + z * cy;
-      const cx = Math.cos(rx), sx = Math.sin(rx);
-      const y2 = y * cx - z1 * sx;
-      const z2 = y * sx + z1 * cx;
-      const cz = Math.cos(rz), sz = Math.sin(rz);
-      return [x1 * cz - y2 * sz, x1 * sz + y2 * cz, z2];
-    }
-
-    let lastNow = typeof performance !== "undefined" ? performance.now() : Date.now();
-    const startNow = lastNow;
-
-    function draw(now: number) {
-      if (!ctx) return;
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
-      const t = (now - startNow) / 1000;
-      lastNow = now;
-
-      ctx.clearRect(0, 0, width, height);
-
-      // --- LAYER 0: Flowing Volumetric Aurora Energy Ribbons ---
+    const aura = (x: number, y: number, w: number, h: number, rgb: string, alpha: number) => {
       ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      const ribbons = [
-        { yBase: height * 0.24, amp: 46, freq: 0.0024, speed: 0.42, c1: "rgba(56, 189, 248, 0.16)", c2: "rgba(99, 102, 241, 0.22)", stroke: "rgba(125, 211, 252, 0.34)" },
-        { yBase: height * 0.56, amp: 54, freq: 0.0020, speed: -0.34, c1: "rgba(139, 92, 246, 0.18)", c2: "rgba(56, 189, 248, 0.14)", stroke: "rgba(196, 181, 253, 0.30)" },
-        { yBase: height * 0.82, amp: 38, freq: 0.0028, speed: 0.28, c1: "rgba(56, 189, 248, 0.14)", c2: "rgba(168, 85, 247, 0.18)", stroke: "rgba(165, 180, 252, 0.28)" },
-      ];
-      for (const rib of ribbons) {
-        const grad = ctx.createLinearGradient(0, rib.yBase - 90, 0, rib.yBase + 130);
-        grad.addColorStop(0, "rgba(0,0,0,0)");
-        grad.addColorStop(0.38, rib.c1);
-        grad.addColorStop(0.68, rib.c2);
-        grad.addColorStop(1, "rgba(0,0,0,0)");
-
-        ctx.beginPath();
-        const step = Math.max(24, Math.floor(width / 48));
-        for (let x = 0; x <= width + step; x += step) {
-          const y =
-            rib.yBase +
-            Math.sin(x * rib.freq + t * rib.speed) * rib.amp +
-            Math.cos(x * rib.freq * 1.7 - t * rib.speed * 0.7) * (rib.amp * 0.42);
-          if (x === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.strokeStyle = rib.stroke;
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-
-        ctx.lineTo(width + step, rib.yBase + 130);
-        ctx.lineTo(0, rib.yBase + 130);
-        ctx.closePath();
-        ctx.fillStyle = grad;
-        ctx.fill();
-      }
+      ctx.translate(W * x, H * y);
+      ctx.scale(w * W, h * H);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g.addColorStop(0, "rgba(" + rgb + "," + alpha + ")");
+      g.addColorStop(1, "rgba(" + rgb + ",0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(-1, -1, 2, 2);
       ctx.restore();
-
-      // --- LAYER 1: Crisp Luminous Advancing 3D Perspective Grid Floor ---
-      const horizonY = height * 0.42;
-      const vanishX = width * 0.5;
-      const floorDepth = 18;
-      const scrollZ = (t * 0.85) % 1;
-
-      ctx.save();
-      // Vanishing horizon solar-cyan bloom
-      const hBloom = ctx.createRadialGradient(vanishX, horizonY, 0, vanishX, horizonY, width * 0.46);
-      hBloom.addColorStop(0, "rgba(56, 189, 248, 0.24)");
-      hBloom.addColorStop(0.45, "rgba(99, 102, 241, 0.12)");
-      hBloom.addColorStop(1, "rgba(0, 0, 0, 0)");
-      ctx.fillStyle = hBloom;
-      ctx.fillRect(0, horizonY - height * 0.25, width, height * 0.5);
-
-      ctx.lineWidth = 1.15;
-      const numRails = 24;
-      for (let i = -numRails / 2; i <= numRails / 2; i++) {
-        const spread = i / (numRails / 2);
-        const topX = vanishX + spread * width * 0.18;
-        const botX = vanishX + spread * width * 1.32;
-        const distFade = Math.max(0.08, 0.44 - Math.abs(spread) * 0.24);
-        const grad = ctx.createLinearGradient(topX, horizonY, botX, height);
-        grad.addColorStop(0, "rgba(99, 102, 241, 0)");
-        grad.addColorStop(0.18, `rgba(129, 140, 248, ${distFade})`);
-        grad.addColorStop(0.75, `rgba(56, 189, 248, ${distFade * 1.25})`);
-        grad.addColorStop(1, "rgba(56, 189, 248, 0.12)");
-        ctx.strokeStyle = grad;
-        ctx.beginPath();
-        ctx.moveTo(topX, horizonY);
-        ctx.lineTo(botX, height);
-        ctx.stroke();
-      }
-      for (let j = 0; j < floorDepth; j++) {
-        const zNorm = (j + scrollZ) / floorDepth;
-        const persp = Math.pow(zNorm, 2.15);
-        const y = horizonY + persp * (height - horizonY);
-        const alpha = Math.sin(zNorm * Math.PI) * 0.46;
-        ctx.strokeStyle =
-          j % 3 === 0
-            ? `rgba(56, 189, 248, ${Math.min(0.65, alpha * 1.35)})`
-            : `rgba(129, 140, 248, ${alpha})`;
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(width, y);
-        ctx.stroke();
-      }
-      const hGrad = ctx.createLinearGradient(0, horizonY, width, horizonY);
-      hGrad.addColorStop(0, "rgba(56, 189, 248, 0)");
-      hGrad.addColorStop(0.22, "rgba(129, 140, 248, 0.55)");
-      hGrad.addColorStop(0.5, "rgba(125, 211, 252, 0.85)");
-      hGrad.addColorStop(0.78, "rgba(192, 132, 252, 0.55)");
-      hGrad.addColorStop(1, "rgba(192, 132, 252, 0)");
-      ctx.strokeStyle = hGrad;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(0, horizonY);
-      ctx.lineTo(width, horizonY);
-      ctx.stroke();
-      ctx.restore();
-
-      // --- LAYER 2: Sculpted Luminous 3D Rotating Geodesic Crystal Wireframe Vault Cores ---
-      const cores = [
-        {
-          cx: width * 0.82,
-          cy: height * 0.22,
-          radius: Math.min(width, height) * 0.22,
-          rx: t * 0.26,
-          ry: t * 0.38,
-          rz: t * 0.12,
-          rgb: "56, 189, 248",
-          nodeCol: "#bae6fd",
-        },
-        {
-          cx: width * 0.20,
-          cy: height * 0.78,
-          radius: Math.min(width, height) * 0.20,
-          rx: -t * 0.22,
-          ry: -t * 0.32,
-          rz: t * 0.15,
-          rgb: "192, 132, 252",
-          nodeCol: "#e9d5ff",
-        },
-      ];
-
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      for (const core of cores) {
-        // Core inner ambient energy orb
-        const coreGlow = ctx.createRadialGradient(core.cx, core.cy, 0, core.cx, core.cy, core.radius * 1.45);
-        coreGlow.addColorStop(0, `rgba(${core.rgb}, 0.26)`);
-        coreGlow.addColorStop(0.5, `rgba(${core.rgb}, 0.08)`);
-        coreGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
-        ctx.fillStyle = coreGlow;
-        ctx.beginPath();
-        ctx.arc(core.cx, core.cy, core.radius * 1.45, 0, Math.PI * 2);
-        ctx.fill();
-
-        const projected = rawVerts.map(([vx, vy, vz]) => {
-          const [rx, ry, rz] = rotate3D(vx, vy, vz, core.rx, core.ry, core.rz);
-          const fov = 3.2 / (3.2 - rz);
-          return { x: core.cx + rx * core.radius * fov, y: core.cy + ry * core.radius * fov, z: rz };
-        });
-
-        // Dual gyroscopic orbital halo rings
-        for (const ring of [
-          { angle: core.ry * 0.42, sy: 0.34, scaleR: 1.36, alpha: 0.56 },
-          { angle: -core.rx * 0.55 + 1.05, sy: 0.42, scaleR: 1.18, alpha: 0.38 },
-        ]) {
-          ctx.save();
-          ctx.translate(core.cx, core.cy);
-          ctx.rotate(ring.angle);
-          ctx.scale(1, ring.sy);
-          ctx.strokeStyle = `rgba(${core.rgb}, ${ring.alpha})`;
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.arc(0, 0, core.radius * ring.scaleR, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // Geodesic wireframe edges
-        ctx.lineWidth = 1.4;
-        for (const [a, b] of icoEdges) {
-          const pa = projected[a];
-          const pb = projected[b];
-          const depthAlpha = 0.34 + 0.56 * Math.max(0, (pa.z + pb.z + 2) / 4);
-          ctx.strokeStyle = `rgba(${core.rgb}, ${depthAlpha})`;
-          ctx.beginPath();
-          ctx.moveTo(pa.x, pa.y);
-          ctx.lineTo(pb.x, pb.y);
-          ctx.stroke();
-        }
-
-        // Bright glowing crystal vertices
-        for (const pt of projected) {
-          const r = 2.1 + Math.max(0, (pt.z + 1) * 1.3);
-          const glow = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, r * 4.2);
-          glow.addColorStop(0, "#ffffff");
-          glow.addColorStop(0.35, core.nodeCol);
-          glow.addColorStop(1, "rgba(0,0,0,0)");
-          ctx.fillStyle = glow;
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, r * 4.2, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-      ctx.restore();
-
-      // --- LAYER 3: Live 3D Orbiting Quantum Constellation Network ---
-      const projNodes: { sx: number; sy: number; depth: number; hue: StarNode["hue"]; pulse: number }[] = [];
-      const focal = Math.min(width, height) * 0.74;
-
-      for (const n of nodes) {
-        n.x += n.vx * dt;
-        n.y += n.vy * dt;
-        n.z += n.vz * dt;
-        if (n.z < 0.28) {
-          n.z = 2.6;
-          n.x = (((n.phase * 73.1) % 2.2) - 1.1);
-          n.y = (((n.phase * 41.7) % 1.4) - 0.7);
-        }
-        if (n.x > 1.35) n.x = -1.35;
-        if (n.x < -1.35) n.x = 1.35;
-        if (n.y > 0.95) n.y = -0.95;
-        if (n.y < -0.95) n.y = 0.95;
-
-        const scale = focal / (n.z + 0.35);
-        const sx = width * 0.5 + n.x * scale;
-        const sy = height * 0.48 + n.y * scale;
-        const depth = Math.max(0.2, Math.min(1, 1 - (n.z - 0.3) / 2.3));
-        const pulse = 0.7 + 0.3 * Math.sin(t * 2.2 + n.phase);
-        projNodes.push({ sx, sy, depth, hue: n.hue, pulse });
-      }
-
-      const maxLinkDist = 165;
-      ctx.lineWidth = 1.1;
-      for (let i = 0; i < projNodes.length; i++) {
-        const a = projNodes[i];
-        if (a.sx < -60 || a.sx > width + 60 || a.sy < -60 || a.sy > height + 60) continue;
-        for (let j = i + 1; j < projNodes.length; j++) {
-          const b = projNodes[j];
-          const dx = a.sx - b.sx;
-          const dy = a.sy - b.sy;
-          const d = Math.hypot(dx, dy);
-          if (d < maxLinkDist) {
-            const strength = (1 - d / maxLinkDist) * Math.min(a.depth, b.depth) * 0.58;
-            ctx.strokeStyle =
-              a.hue === "cyan"
-                ? `rgba(56, 189, 248, ${strength})`
-                : a.hue === "violet"
-                  ? `rgba(192, 132, 252, ${strength})`
-                  : `rgba(129, 140, 248, ${strength})`;
-            ctx.beginPath();
-            ctx.moveTo(a.sx, a.sy);
-            ctx.lineTo(b.sx, b.sy);
-            ctx.stroke();
-          }
-        }
-      }
-
-      for (const p of projNodes) {
-        if (p.sx < -20 || p.sx > width + 20 || p.sy < -20 || p.sy > height + 20) continue;
-        const radius = (1.5 + p.depth * 2.4) * p.pulse;
-        const glowR = radius * 4.2;
-        const g = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, glowR);
-        g.addColorStop(0, `rgba(255, 255, 255, ${0.95 * p.depth})`);
-        g.addColorStop(
-          0.36,
-          p.hue === "cyan"
-            ? `rgba(56, 189, 248, ${0.82 * p.depth})`
-            : p.hue === "violet"
-              ? `rgba(192, 132, 252, ${0.82 * p.depth})`
-              : `rgba(129, 140, 248, ${0.82 * p.depth})`,
-        );
-        g.addColorStop(1, "rgba(0, 0, 0, 0)");
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p.sx, p.sy, glowR, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // --- LAYER 4: Sweeping Luminous Energy Comets ---
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      for (const arc of arcs) {
-        arc.x += arc.vx * dt;
-        arc.y += arc.vy * dt;
-        if (arc.x - arc.len > width + 120 || arc.y < -120 || arc.y > height + 120) {
-          arc.x = -140;
-          arc.y = 40 + ((arc.y + 193) % Math.max(120, height - 80));
-        }
-        const norm = Math.hypot(arc.vx, arc.vy) || 1;
-        const tx = arc.x - (arc.vx / norm) * arc.len;
-        const ty = arc.y - (arc.vy / norm) * arc.len;
-        const grad = ctx.createLinearGradient(tx, ty, arc.x, arc.y);
-        grad.addColorStop(0, "rgba(0,0,0,0)");
-        grad.addColorStop(0.65, arc.color);
-        grad.addColorStop(1, "#ffffff");
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = 2.0;
-        ctx.beginPath();
-        ctx.moveTo(tx, ty);
-        ctx.lineTo(arc.x, arc.y);
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      frameId = requestAnimationFrame(draw);
-    }
-
-    syncSize();
-    frameId = requestAnimationFrame(draw);
-
-    let observer: ResizeObserver | undefined;
-    if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(() => syncSize());
-      observer.observe(canvas);
-    }
-
-    return () => {
-      if (frameId) cancelAnimationFrame(frameId);
-      observer?.disconnect();
     };
-  }, []);
 
-  return <canvas ref={canvasRef} aria-hidden="true" className="absolute inset-0 h-full w-full" />;
-}
+    const ribbon = (time: number, layer: number, count: number, strength: number) => {
+      const t = time * .52 + layer * 2.7;
+      const top = layer === 1;
+      const spine = [];
+      for (let i = 0; i <= N; i++) {
+        const u = i / N, k = 1 - u;
+        const x = top ? -.28 + 1.5 * u : -.22 + 1.58 * u - .11 * sin(PI * u);
+        const a = sin(t * 1.17 - u * 6), b = cos(t * .81 - u * 4);
+        const y = top ?
+          -.08 + 1.9 * k * k * u - .72 * k * u * u - .41 * u * u * u + .058 * a + .03 * b :
+          1.19 * k * k * k + .35 * 3 * k * k * u + 2.01 * 3 * k * u * u - 1.42 * u * u * u + .085 * a + .06 * b + (layer === 2 ? .14 : 0);
+        const width = top ? .23 + .1 * cos(4 * u - t * .6) : .295 + .1 * sin(6.6 * u + t * .5);
+        const spin = top ? u * 8.6 + .1 + .55 * a : 10.1 * u - 1.11 + .42 * a + .22 * b;
+        spine.push({ x, y, width, spin, u, nx: 0, ny: 0 });
+      }
+      for (let i = 0; i <= N; i++) {
+        const prev = spine[Math.max(0, i - 1)], next = spine[Math.min(N, i + 1)];
+        const dx = (next.x - prev.x) * ratio, dy = next.y - prev.y;
+        const l = hypot(dx, dy);
+        spine[i].nx = -dy / l;
+        spine[i].ny = dx / l;
+      }
+      for (let j = 0; j < count; j++) {
+        const f = j / (count - 1), v = f * 2 - 1;
+        const rand = (sin(j * 118.17) * 4293.3) % 1;
+        const glint = pow(.5 + .5 * cos(v * 5.2 + t * 2.4), 16);
+        const power = strength * (.82 + .14 * rand + .21 * glint) * (.5 + .5 * sin(f * PI) ** .4);
+        const g = ink.createLinearGradient(0, 0, W, 0);
+        for (let m = 0; m <= 16; m++) {
+          const p = m / 16;
+          const band = cos(10.3 * p - t * 1.7 + v * 1.9 + sin(v * 3.1 + 2 * p) + layer);
+          const sh = pow(.5 + .5 * band, 8);
+          const flash = pow(.5 + .5 * cos(17 * p - t * 2.3 + 2 * v + sin(v * 3 + t * .6)), 16);
+          const base = .16 + .18 * (.5 + .5 * cos(6 * p - 3 * v + t)) + .48 * sh + .16 * flash;
+          const hi = Math.min(1, sh + .75 * flash + glint * .2);
+          const r = Math.round(150 + 105 * hi), green = Math.round(138 + 117 * hi);
+          g.addColorStop(p, "rgba(" + r + "," + green + ",255," + Math.min(1, base * power) + ")");
+        }
+        ink.strokeStyle = g;
+        ink.lineWidth = (.88 + .12 * rand + (j % 17 === 2 ? .38 : 0)) * Math.max(.88, H / 1120);
+        ink.beginPath();
+        for (let i = 0; i <= N; i++) {
+          const c = spine[i], u = c.u;
+          const theta = c.spin + v * .78 + .12 * sin(2.5 * v + 6 * u - t);
+          const lateral = c.width * (v * cos(theta) + .11 * sin(v * 4 + 7 * u - t) + .025 * v * sin(7 * v - t));
+          const depth = c.width * v * sin(theta);
+          const persp = 1 / (1 - .36 * depth);
+          const x = (c.x - .5 + c.nx * lateral / ratio) * persp + .5, y = (c.y - .5 + c.ny * lateral) * persp + .5;
+          ink.lineTo(W * x, H * y);
+        }
+        ink.stroke();
+      }
+    };
 
-function InstitutionalDeskBackdrop() {
+    const draw = (time: number) => {
+      ctx.globalCompositeOperation = "source-over";
+      ctx.fillStyle = "#06050c";
+      ctx.fillRect(0, 0, W, H);
+      aura(.05, .12, .63, .54, "66,47,105", .43);
+      aura(.75, .91, .58, .64, "51,34,87", .47);
+      aura(.99, .16, .48, .9, "60,51,106", .24);
+      ink.clearRect(0, 0, W, H);
+      ink.globalCompositeOperation = "lighter";
+      ribbon(time, 1, 86, .52);
+      ribbon(time, 2, 57, .23);
+      ribbon(time, 0, 147, .89);
+      ctx.globalCompositeOperation = "lighter";
+      glow.clearRect(0, 0, bloom.width, bloom.height);
+      glow.drawImage(veil, 0, 0, bloom.width, bloom.height);
+      ctx.globalAlpha = .32;
+      ctx.drawImage(bloom, 0, 0, W, H);
+      glow.filter = "blur(" + Math.max(.7, H * .0036) + "px)";
+      glow.globalCompositeOperation = "copy";
+      glow.drawImage(bloom, 0, 0);
+      glow.globalCompositeOperation = "source-over";
+      glow.filter = "none";
+      ctx.globalAlpha = .68;
+      ctx.drawImage(bloom, 0, 0, W, H);
+      ctx.globalAlpha = 1;
+      ctx.filter = "none";
+      ctx.drawImage(veil, 0, 0);
+    };
+
+    const tick = (now: number) => {
+      if (disposed || !playing || !visible || !W || !H) return;
+      if (last === undefined || now - last >= 31) {
+        if (last !== undefined) elapsed.current += Math.min(0.1, (now - last) / 1000);
+        last = now;
+        draw(elapsed.current);
+      }
+      frame = requestAnimationFrame(tick);
+    };
+
+    const sync = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      last = undefined;
+      if (!disposed && playing && visible && W && H) frame = requestAnimationFrame(tick);
+    };
+
+    const fit = () => {
+      if (disposed) return;
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      const dpr = Math.min(
+        typeof devicePixelRatio === "number" ? devicePixelRatio || 1 : 1,
+        2,
+        Math.sqrt(4.5e6 / Math.max(1, width * height)),
+      );
+      const w = Math.round(width * dpr);
+      const h = Math.round(height * dpr);
+      if (W === w && H === h) return;
+      W = w;
+      H = h;
+      if (W && H) {
+        canvas.width = veil.width = W;
+        canvas.height = veil.height = H;
+        ratio = Math.max(0.74, W / H);
+        bloom.width = Math.ceil(W / 5);
+        bloom.height = Math.ceil(H / 5);
+        draw(elapsed.current);
+      }
+      sync();
+    };
+
+    const sizing = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
+    const visibility = typeof IntersectionObserver === "undefined" ? undefined : new IntersectionObserver((entries) => {
+      const current = entries[entries.length - 1];
+      if (!current || current.isIntersecting === visible) return;
+      visible = current.isIntersecting;
+      sync();
+    });
+    fit();
+    sizing?.observe(canvas);
+    visibility?.observe(canvas);
+    return () => {
+      disposed = true;
+      if (frame) cancelAnimationFrame(frame);
+      sizing?.disconnect();
+      visibility?.disconnect();
+    };
+  }, [playing]);
+
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden bg-[#050816]">
-      {/* Rich luminous obsidian-sapphire studio atmosphere (no dark smothering vignette) */}
-      <div className="absolute inset-0 bg-[radial-gradient(66%_46%_at_80%_18%,rgba(56,189,248,0.26)_0%,rgba(99,102,241,0.14)_46%,transparent_100%),radial-gradient(58%_48%_at_18%_78%,rgba(168,85,247,0.26)_0%,rgba(79,70,229,0.12)_52%,transparent_100%),radial-gradient(50%_38%_at_50%_44%,rgba(56,189,248,0.12)_0%,transparent_75%)]" />
-      <ProGridCanvas />
-    </div>
+    <>
+      <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" />
+      <canvas ref={veilRef} aria-hidden="true" className="pointer-events-none hidden" />
+      <canvas ref={bloomRef} aria-hidden="true" className="pointer-events-none hidden" />
+    </>
   );
 }
 
@@ -774,6 +474,18 @@ interface ReaderTicketSnapshot {
   settled: boolean;
 }
 
+type ReaderSummary = ContractFunctionReturnType<typeof premiumReaderAbi, "view", "globalSummary">;
+
+// Use a single block's counters. The Reader includes historical deposits,
+// premium redemptions, timed buys and referral purchases in separate ledgers.
+type VaultStats = Pick<ReaderSummary, "totalTickets" | "totalBindings" | "quoteBalance" | "previewBuySpend"> & {
+  totals: Pick<ReaderSummary["totals"], "locked" | "principalClaimed" | "redeemedToken" | "redeemedQuote" | "dividendPaid" | "referralPaid">;
+  revenue: Pick<ReaderSummary["revenue"],
+    "floorAllocated" | "injectedFloor" | "dividendAllocated" | "injectedDividend" |
+    "buybackBurned" | "buybackDistributed" | "buybackSpent" |
+    "buybackExecutions" | "referralTokensBought" | "referralQuoteSpent">;
+};
+
 interface VaultSnapshot {
   snapshotBlock: bigint;
   tokenPhase: number;
@@ -793,13 +505,11 @@ interface VaultSnapshot {
   referralQuoteBudget: bigint;
   referralPool: bigint;
   globalWeight: bigint;
-  totalBurned: bigint;
-  totalDividendAllocated: bigint;
-  totalReferralPaid: bigint;
+  stats: VaultStats | null;
+  tokenDecimals: number;
   lockerCreationFee: bigint;
   triggerBnbReserve: bigint;
   nextBuybackAt: number;
-  spotPriceX18: bigint;
   premiumPriceX18: bigint;
   userTokenBalance: bigint;
   userTokenAllowance: bigint;
@@ -809,6 +519,9 @@ interface VaultSnapshot {
   userQuotaGenerated: bigint;
   userQuotaUsed: bigint;
   userQuotaAvailable: bigint;
+  userPrincipalClaimed?: bigint;
+  injectedTotal?: bigint;
+  triggerFunded?: bigint;
   userDividendClaimed: bigint;
   userReferralPending: bigint;
   userReferralPaid: bigint;
@@ -821,10 +534,20 @@ interface VaultSnapshot {
   userInviter: Address;
   userBindingFinalized: boolean;
   userIsQualifiedInviter: boolean;
-  userLastRedeemAt: number;
+  userNextRedeemAt: number;
+  readerTimeOffset: number;
+  activeLockedTotal: bigint;
+  activeUnclaimedTotal: bigint;
+  activeDividendPending: bigint;
+  activeWeightTotal: bigint;
+  userWeightShareBps: bigint;
+  lockerFeeOk: boolean;
+  portalStatus: number;
   activeTicketCount: number;
   tickets: TicketView[];
   pagedTickets: TicketView[];
+  totalTicketCount: number;
+  ticketFilter: TicketFilter;
   ticketPageMeta: TicketPageMeta;
 }
 
@@ -864,7 +587,7 @@ interface V2PoolReservesOracleResponse {
 function formatAmount(value: bigint, decimals: number, visibleDecimals = 4): string {
   const [whole, fraction = ""] = formatUnits(value, decimals).split(".");
   const digits = fraction.slice(0, visibleDecimals).replace(/0+$/, "");
-  if (!digits && whole === "0" && value > 0n) return `<0.${"0".repeat(Math.max(0, visibleDecimals - 1))}1`;
+  if (!digits && whole === "0" && value > 0n) return visibleDecimals === 0 ? "<1" : `<0.${"0".repeat(visibleDecimals - 1)}1`;
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return digits ? `${grouped}.${digits}` : grouped;
 }
@@ -902,13 +625,13 @@ function formatCountdown(seconds: number): string {
 
 function formatBpsPercent(bps: number): string {
   const value = bps / 100;
-  return Number.isInteger(value) ? `${value}` : value.toFixed(1);
+  return String(value);
 }
 
 function safeParseUnits(value: string, decimals: number): bigint {
   const trimmed = value.trim();
   if (!trimmed || trimmed === ".") return 0n;
-  if (!/^\d*(?:\.\d*)?$/.test(trimmed)) return 0n;
+  if (!/^\d*(?:\.\d*)?$/.test(trimmed) || (trimmed.split(".")[1]?.length ?? 0) > decimals) return 0n;
   try {
     return parseTokenAmount(trimmed, decimals);
   } catch {
@@ -932,7 +655,23 @@ function extractRevertHex(err: unknown): Hex | null {
   return null;
 }
 
-function buildPreviewSnapshot(isDexListed: boolean, nowSec: number): VaultSnapshot {
+// Owner history is append-only. An earlier ID breaks ties in one block.
+function oldestFirst(a: TicketView, b: TicketView) {
+  return a.stakedAt - b.stakedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+function ticketWindow(total: number, requested: number, snapshotBlock: bigint): TicketPageMeta {
+  const limit = TICKETS_PAGE_SIZE;
+  const last = Math.max(0, Math.ceil(total / limit) - 1) * limit;
+  const offset = Math.min(requested, last);
+  const nextOffset = Math.min(total, offset + limit);
+  return { snapshotBlock, total, offset, limit, nextOffset, hasMore: nextOffset < total };
+}
+
+function buildPreviewSnapshot(isDexListed: boolean, nowSec: number, chainId: number, ticketOffset = 0, ticketFilter: TicketFilter = "all"): VaultSnapshot {
+  const cycle = releaseCycleSeconds(chainId);
+  const offset = chainId === 97 ? 0 : 8 * 3600;
+  const boundary = Math.floor((nowSec + offset) / cycle) * cycle - offset;
   const quoteDecimals = 18;
   const spotPriceX18 = parseTokenAmount("0.0001", 18);
   const premiumPriceX18 = (spotPriceX18 * 12_000n) / BPS_DENOM;
@@ -942,6 +681,16 @@ function buildPreviewSnapshot(isDexListed: boolean, nowSec: number): VaultSnapsh
   const t2Principal = parseTokenAmount("500000", 18);
   const t2Unlocked = parseTokenAmount("75000", 18);
 
+  // The separate design preview uses the same order and page size as live accounts.
+  const settledTicket = (id: bigint, amount: string, age: number): TicketView => {
+    const principal = parseTokenAmount(amount, 18);
+    return {
+      id, principal, unlocked: principal, locked: 0n, unclaimedPrincipal: 0n,
+      principalClaimed: principal, dividendPending: 0n, weight: 0n,
+      stakedAt: nowSec - age * cycle, firstReleaseAt: boundary - (age - 1) * cycle,
+      currentDay: 100, matured: true, settled: true,
+    };
+  };
   const previewTickets: TicketView[] = [
     {
       id: 1024n,
@@ -951,8 +700,8 @@ function buildPreviewSnapshot(isDexListed: boolean, nowSec: number): VaultSnapsh
       unclaimedPrincipal: parseTokenAmount("10000", 18),
       principalClaimed: parseTokenAmount("10000", 18),
       dividendPending: parseTokenAmount("1.24", quoteDecimals),
-      stakedAt: nowSec - 2 * DAY_SECONDS,
-      firstReleaseAt: nowSec - DAY_SECONDS,
+      stakedAt: nowSec - 2 * cycle,
+      firstReleaseAt: boundary - cycle,
       currentDay: 2,
       weight: (t1Principal - t1Unlocked) * BPS_DENOM,
       matured: false,
@@ -966,8 +715,8 @@ function buildPreviewSnapshot(isDexListed: boolean, nowSec: number): VaultSnapsh
       unclaimedPrincipal: parseTokenAmount("75000", 18),
       principalClaimed: 0n,
       dividendPending: parseTokenAmount("0.602", quoteDecimals),
-      stakedAt: nowSec - 15 * DAY_SECONDS,
-      firstReleaseAt: nowSec - 14 * DAY_SECONDS,
+      stakedAt: nowSec - 15 * cycle,
+      firstReleaseAt: boundary - 14 * cycle,
       currentDay: 15,
       weight: (t2Principal - t2Unlocked) * BPS_DENOM,
       matured: false,
@@ -975,19 +724,30 @@ function buildPreviewSnapshot(isDexListed: boolean, nowSec: number): VaultSnapsh
     },
   ];
 
+  const history = [
+    ...previewTickets,
+    settledTicket(867n, "300000", 111),
+    settledTicket(730n, "200000", 132),
+    settledTicket(611n, "180000", 147),
+    settledTicket(502n, "120000", 160),
+    settledTicket(420n, "100000", 176),
+  ].sort(oldestFirst);
+  const filtered = history.filter(ticket => ticketFilter === "all" || ticket.settled === (ticketFilter === "settled"));
+  const ticketPageMeta = ticketWindow(filtered.length, ticketOffset, 0n);
+
   return {
     snapshotBlock: 0n,
     tokenPhase: isDexListed ? 3 : 0,
     tokenSymbolFromReader: "TEST",
     config: {
-      floorFundBps: 6500,
-      dividendFundBps: 3000,
-      buybackFundBps: 0,
+      floorFundBps: 5500,
+      dividendFundBps: 2500,
+      buybackFundBps: 1500,
       referralFundBps: 500,
       lockDays: 100,
       premiumExtraBps: 2000,
-      buyIntervalSeconds: 0,
-      purchaseReserveBps: 0,
+      buyIntervalSeconds: 60,
+      purchaseReserveBps: 1000,
       referralGen1Bps: 1000,
       referralGen2Bps: 500,
       minStakePrincipal: parseTokenAmount("50000", 18),
@@ -1003,17 +763,40 @@ function buildPreviewSnapshot(isDexListed: boolean, nowSec: number): VaultSnapsh
     quoteDecimals,
     floorBudget: parseTokenAmount("186.42", quoteDecimals),
     dividendBudget: parseTokenAmount("14.2", quoteDecimals),
-    buybackBudget: 0n,
+    buybackBudget: parseTokenAmount("28.36", quoteDecimals),
     referralQuoteBudget: parseTokenAmount("3.65", quoteDecimals),
     referralPool: parseTokenAmount("420000", 18),
     globalWeight: parseTokenAmount("42850000", 18) * BPS_DENOM,
-    totalBurned: parseTokenAmount("12400000", 18),
-    totalDividendAllocated: parseTokenAmount("98.64", quoteDecimals),
-    totalReferralPaid: parseTokenAmount("1285000", 18),
+    tokenDecimals: 18,
+    stats: {
+      totalTickets: 1024n,
+      totalBindings: 168n,
+      quoteBalance: parseTokenAmount("232.63", quoteDecimals),
+      previewBuySpend: parseTokenAmount("2.836", quoteDecimals),
+      totals: {
+        locked: parseTokenAmount("68750000", 18),
+        principalClaimed: parseTokenAmount("18950000", 18),
+        redeemedToken: parseTokenAmount("254900", 18),
+        redeemedQuote: parseTokenAmount("30.588", quoteDecimals),
+        dividendPaid: parseTokenAmount("84.44", quoteDecimals),
+        referralPaid: parseTokenAmount("1285000", 18),
+      },
+      revenue: {
+        floorAllocated: parseTokenAmount("217.008", quoteDecimals),
+        injectedFloor: 0n,
+        dividendAllocated: parseTokenAmount("98.64", quoteDecimals),
+        injectedDividend: 0n,
+        buybackBurned: parseTokenAmount("297000", 18),
+        buybackDistributed: parseTokenAmount("3000", 18),
+        buybackSpent: parseTokenAmount("30.74", quoteDecimals),
+        buybackExecutions: 36n,
+        referralTokensBought: parseTokenAmount("1705000", 18),
+        referralQuoteSpent: parseTokenAmount("16.078", quoteDecimals),
+      },
+    },
     lockerCreationFee: parseTokenAmount("0.005", 18),
     triggerBnbReserve: parseTokenAmount("0.084", 18),
-    nextBuybackAt: nowSec + 38,
-    spotPriceX18,
+    nextBuybackAt: (Math.floor(nowSec / 60) + 1) * 60,
     premiumPriceX18,
     userTokenBalance: parseTokenAmount("250000", 18),
     userTokenAllowance: parseTokenAmount("500000", 18),
@@ -1035,18 +818,21 @@ function buildPreviewSnapshot(isDexListed: boolean, nowSec: number): VaultSnapsh
     userInviter: ZERO_ADDRESS,
     userBindingFinalized: false,
     userIsQualifiedInviter: true,
-    userLastRedeemAt: 0,
+    userNextRedeemAt: 0,
+    readerTimeOffset: 0,
+    activeLockedTotal: previewTickets.reduce((sum, item) => sum + item.locked, 0n),
+    activeUnclaimedTotal: previewTickets.reduce((sum, item) => sum + item.unclaimedPrincipal, 0n),
+    activeDividendPending: previewTickets.reduce((sum, item) => sum + item.dividendPending, 0n),
+    activeWeightTotal: previewTickets.reduce((sum, item) => sum + item.weight, 0n),
+    userWeightShareBps: 327n,
+    lockerFeeOk: true,
+    portalStatus: isDexListed ? 4 : 1,
     activeTicketCount: previewTickets.length,
     tickets: previewTickets,
-    pagedTickets: previewTickets,
-    ticketPageMeta: {
-      snapshotBlock: 0n,
-      offset: 0,
-      limit: TICKETS_PAGE_SIZE,
-      nextOffset: previewTickets.length,
-      total: previewTickets.length,
-      hasMore: false,
-    },
+    totalTicketCount: history.length,
+    ticketFilter,
+    pagedTickets: filtered.slice(ticketPageMeta.offset, ticketPageMeta.nextOffset),
+    ticketPageMeta,
   };
 }
 
@@ -1056,26 +842,26 @@ function buildEmptyVaultSnapshot(nowSec: number): VaultSnapshot {
     tokenPhase: 0,
     tokenSymbolFromReader: "",
     config: {
-      floorFundBps: 6500,
-      dividendFundBps: 3000,
+      floorFundBps: 0,
+      dividendFundBps: 0,
       buybackFundBps: 0,
-      referralFundBps: 500,
-      lockDays: 100,
-      premiumExtraBps: 2000,
+      referralFundBps: 0,
+      lockDays: 0,
+      premiumExtraBps: 0,
       buyIntervalSeconds: 0,
       purchaseReserveBps: 0,
-      referralGen1Bps: 1000,
-      referralGen2Bps: 500,
+      referralGen1Bps: 0,
+      referralGen2Bps: 0,
       minStakePrincipal: 0n,
       rootInviter: ZERO_ADDRESS,
     },
-    premiumBps: 12000,
-    poolCapBps: 100,
+    premiumBps: 0,
+    poolCapBps: 0,
     paused: false,
     isPremiumEnabled: false,
     redemptionPair: ZERO_ADDRESS,
     quoteToken: ZERO_ADDRESS,
-    quoteSymbol: "BNB",
+    quoteSymbol: "",
     quoteDecimals: 18,
     floorBudget: 0n,
     dividendBudget: 0n,
@@ -1083,13 +869,11 @@ function buildEmptyVaultSnapshot(nowSec: number): VaultSnapshot {
     referralQuoteBudget: 0n,
     referralPool: 0n,
     globalWeight: 0n,
-    totalBurned: 0n,
-    totalDividendAllocated: 0n,
-    totalReferralPaid: 0n,
+    stats: null,
+    tokenDecimals: 18,
     lockerCreationFee: 0n,
     triggerBnbReserve: 0n,
     nextBuybackAt: nowSec,
-    spotPriceX18: 0n,
     premiumPriceX18: 0n,
     userTokenBalance: 0n,
     userTokenAllowance: 0n,
@@ -1111,10 +895,20 @@ function buildEmptyVaultSnapshot(nowSec: number): VaultSnapshot {
     userInviter: ZERO_ADDRESS,
     userBindingFinalized: false,
     userIsQualifiedInviter: false,
-    userLastRedeemAt: 0,
+    userNextRedeemAt: 0,
+    readerTimeOffset: 0,
+    activeLockedTotal: 0n,
+    activeUnclaimedTotal: 0n,
+    activeDividendPending: 0n,
+    activeWeightTotal: 0n,
+    userWeightShareBps: 0n,
+    lockerFeeOk: false,
+    portalStatus: 0,
     activeTicketCount: 0,
     tickets: [],
     pagedTickets: [],
+    totalTicketCount: 0,
+    ticketFilter: "all",
     ticketPageMeta: {
       snapshotBlock: 0n,
       offset: 0,
@@ -1132,8 +926,35 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const t = i18n.t;
   const host = readTaxVaultHostContext(context.host);
   const injectId = useId();
+  // Let the host stylesheet resolve prefers-reduced-motion. Manual play is
+  // still available when the user has opted out of autoplay.
+  const motionPreference = useRef<HTMLSpanElement>(null);
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    const marker = motionPreference.current;
+    if (!marker) return;
+    const sync = () => setPlaying(marker.offsetWidth > 0);
+    sync();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : undefined;
+    observer?.observe(marker);
+    return () => observer?.disconnect();
+  }, []);
+  const actionTabRefs = useRef<Record<"stake" | "redeem", HTMLButtonElement | null>>({stake: null, redeem: null});
+  const [actionTab, setActionTab] = useState<"stake" | "redeem">("stake");
+  const [poolFocus, setPoolFocus] = useState(-1);
+  const [help, setHelp] = useState<"rules" | "quota" | null>(null);
+  const [ordersOpen, setOrdersOpen] = useState(true);
+  const [fundingOpen, setFundingOpen] = useState(false);
+  const [expandedId, setExpandedId] = useState<bigint | null>(null);
 
-  const scopeKey = `${context.chainId}:${(context.vaultAddress || "").toLowerCase()}:${(context.tokenAddress || "").toLowerCase()}:${(context.userAddress || "").toLowerCase()}`;
+  const readOnly = context.extraConfig?.silverReadOnly === true;
+  // The PUSD99 testnet proxy still runs the ten-position implementation.
+  // Its Reader reports the count but has no maximum getter.
+  const activeLimit = context.chainId === 97 &&
+    context.tokenAddress?.toLowerCase() === "0x594e119f9358600af3fcf91fea0cf8a473dd7777" ? 10 : MAX_ACTIVE_STAKES;
+  const transactionScope = `${context.extraConfig?.previewFixture === true ? "demo" : "reader"}:${context.chainId}:${(context.vaultAddress || "").toLowerCase()}:${(context.tokenAddress || "").toLowerCase()}:${(context.userAddress || "").toLowerCase()}:${context.factoryAddress?.toLowerCase() ?? ""}`;
+  const scopeKey = [transactionScope, readOnly,
+    sdk.wallet.address?.toLowerCase(), sdk.wallet.chainId, sdk.wallet.isConnected, sdk.wallet.isWrongNetwork].join(":");
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
 
@@ -1148,8 +969,11 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const [usingPreviewData, setUsingPreviewData] = useState(false);
   const [loadingReader, setLoadingReader] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
-  const [ticketPageIndex, setTicketPageIndex] = useState(0);
+  const ticketOffsetRef = useRef(0);
+  const ticketFilterRef = useRef<TicketFilter>("all");
+  const pagePendingRef = useRef(false);
   const [loadingPage, setLoadingPage] = useState(false);
+  const [pageError, setPageError] = useState(false);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
   const [stakeInput, setStakeInput] = useState("");
@@ -1163,7 +987,6 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const [redeemInput, setRedeemInput] = useState("");
   const [useUnclaimedFirst, setUseUnclaimedFirst] = useState(true);
 
-  const [injectOpen, setInjectOpen] = useState(false);
   const [injectTarget, setInjectTarget] = useState<InjectTargetKey>("floor");
   const [injectInput, setInjectInput] = useState("");
 
@@ -1172,20 +995,36 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const [busyAction, setBusyAction] = useState<ActionBusyKey>(null);
   const [busyKind, setBusyKind] = useState<"approve" | "action" | null>(null);
   const [busyStage, setBusyStage] = useState<TxStage>(null);
-  const [pendingTxByScope, setPendingTxByScope] = useState<Record<string, PendingTxRecord | undefined>>({});
+  const [, changeJournal] = useState(0);
+  const [waitingMarket, setWaitingMarket] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const switchBusyRef = useRef(false);
+  const switchRef = useRef(0);
+  const activityRef = useRef(0);
+  const pending = readOnly || sdk.wallet.isWrongNetwork || !sdk.wallet.isConnected || sdk.wallet.chainId !== context.chainId ||
+    sdk.wallet.address?.toLowerCase() !== context.userAddress?.toLowerCase() ? [] : [...transactions.values()].filter(item => item.scope === transactionScope);
+  const blocked = (action: WriteActionKey) => pending.some(tx => tx.status !== "reverted" && conflicts(tx.action, action));
+  const live = useRef({ sdk, market: host.marketPhase });
+  live.current = { sdk, market: host.marketPhase };
 
-  const pendingTx = pendingTxByScope[scopeKey] ?? null;
-  const ticketPageRef = useRef(ticketPageIndex);
-  ticketPageRef.current = ticketPageIndex;
+  useEffect(() => {
+    const listener = () => changeJournal(n => n + 1);
+    listeners.add(listener);
+    listener();
+    return () => { listeners.delete(listener); };
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      activeTxTokenRef.current = 0;
+      loadSeqRef.current += 1;
+      pageSeqRef.current += 1;
     };
   }, []);
 
-  const tokenDecimals = 18;
+  const tokenDecimals = snapshot?.tokenDecimals ?? 18;
   const marketPhase = host.marketPhase;
   const dexAvailable = isActionAvailableForPhase("dex-listed", marketPhase);
   const stakePhaseAvailable = isActionAvailableForPhase("both", marketPhase);
@@ -1241,7 +1080,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
               case "ReferralDisabled":
                 return t("errors.referralDisabled");
               case "MaxActiveStakesReached":
-                return t("errors.maxActiveStakes");
+                return t("errors.maxActiveStakes", undefined, { max: activeLimit });
               case "Cooldown":
                 return t("errors.cooldown");
               case "PriceDeviationExceeded":
@@ -1278,9 +1117,12 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           : typeof err === "string"
             ? err
             : "";
-      if (rawMessage.includes("PREMIUM_SIMULATE_TIMEOUT") || rawMessage.includes("PREMIUM_PREPARE_TIMEOUT")) {
+      if (rawMessage.includes("PREMIUM_READER_TIMEOUT") || rawMessage.includes("PREMIUM_SIMULATE_TIMEOUT") || rawMessage.includes("PREMIUM_PREPARE_TIMEOUT")) {
         return t("errors.rpcTimeout");
       }
+      if (rawMessage.includes("PREMIUM_READER_FAILED")) return t("reader.failedBody");
+      if (rawMessage.includes("PREMIUM_REVIEW")) return t("tx.review");
+      if (rawMessage.includes("PREMIUM_APPROVE_FAILED")) return t("errors.simulationFailed");
       if (rawMessage.includes("PREMIUM_ORACLE_FETCH_FAILED")) {
         return t("errors.oracleFetchFailed");
       }
@@ -1301,7 +1143,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       }
       return handleTxError(err, txErrorMessages);
     },
-    [t, txErrorMessages],
+    [activeLimit, t, txErrorMessages],
   );
 
   useEffect(() => {
@@ -1317,12 +1159,31 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     pageSeqRef.current += 1;
     inviterSeqRef.current += 1;
     activeTxTokenRef.current = 0;
+    switchRef.current += 1;
+    switchBusyRef.current = false;
+    setSwitching(false);
+    setWaitingMarket(false);
+    setStakeInput("");
+    setRedeemInput("");
+    setInjectInput("");
+    setInjectTarget("floor");
+    setInviterInput("");
+    setUseUnclaimedFirst(true);
     setSnapshot(null);
     setUsingPreviewData(false);
     setReadError(null);
     setError(null);
     setActionError(null);
-    setTicketPageIndex(0);
+    ticketOffsetRef.current = 0;
+    ticketFilterRef.current = "all";
+    setPageError(false);
+    pagePendingRef.current = false;
+    setExpandedId(null);
+    setActionTab("stake");
+    setOrdersOpen(true);
+    setFundingOpen(false);
+    setPoolFocus(-1);
+    setHelp(null);
     setLoadingPage(false);
     setInviterCheck({ candidate: "", checking: false, valid: null, reason: null, checkError: false });
     setBusyAction(null);
@@ -1330,24 +1191,85 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     setBusyStage(null);
   }, [scopeKey]);
 
+  const readTicketPage = useCallback(
+    async (requested: number, total: number, tickets: TicketView[], lockDays: number, block: bigint, filter: TicketFilter) => {
+      const readerAddress = resolvePremiumReader(context);
+      const owner = context.userAddress;
+      if (!readerAddress || !owner) throw new Error("Missing Reader or ticket owner");
+      const count = filter === "all" ? total : filter === "open" ? tickets.length : total - tickets.length;
+      const ticketPageMeta = ticketWindow(count, requested, block);
+      const { offset, nextOffset, limit } = ticketPageMeta;
+      // userSummary returns all unsettled tickets, including matured but unclaimed ones.
+      if (filter === "open" || count === 0) {
+        return { pagedTickets: tickets.slice(offset, nextOffset), ticketPageMeta };
+      }
+      const openIds = new Set(tickets.map(ticket => ticket.id));
+      const requestSeq = pageSeqRef.current;
+      let previousId: bigint | undefined;
+      const read = async (from: number) => {
+        if (!mountedRef.current || scopeKeyRef.current !== scopeKey || pageSeqRef.current !== requestSeq) {
+          throw new Error("Superseded Reader request");
+        }
+        const { meta, items } = await readPremium(sdk, "userTicketsPage", [context.vaultAddress, owner, BigInt(from), BigInt(limit)]);
+        if (meta.total !== BigInt(total) || meta.offset !== BigInt(from) ||
+            meta.limit !== BigInt(limit) || meta.nextOffset !== BigInt(Math.min(total, from + limit)) ||
+            meta.hasMore !== (meta.nextOffset < meta.total) || items.length !== Number(meta.nextOffset - meta.offset)) {
+          throw new Error("Reader ticket window changed");
+        }
+        ticketPageMeta.snapshotBlock = meta.snapshotBlock;
+        return items.map(item => {
+          if (previousId !== undefined && item.id <= previousId) throw new Error("Reader ticket order changed");
+          previousId = item.id;
+          if (item.record.owner.toLowerCase() !== owner.toLowerCase() || item.settled === openIds.has(item.id)) {
+            throw new Error("Reader ticket status changed");
+          }
+          return mapReaderTicket(item, lockDays, Number(meta.snapshotTimestamp), releaseCycleSeconds(context.chainId));
+        });
+      };
+
+      // Default to the Reader's original creation order and offsets, one call per page.
+      const rows = await read(offset);
+      if (filter === "all") return { pagedTickets: rows, ticketPageMeta };
+
+      // For a completed-only page, every earlier open ID shifts the first match
+      // by one. Fill from following Reader pages only until we have five results.
+      const skip = tickets.filter(ticket => ticket.id < rows[0].id).length;
+      const end = skip + nextOffset - offset;
+      const completed = rows.filter(ticket => ticket.settled);
+      let cursor = offset + rows.length;
+      while (completed.length < end && cursor < total && cursor < nextOffset + openIds.size) {
+        const more = await read(cursor);
+        completed.push(...more.filter(ticket => ticket.settled));
+        cursor += more.length;
+      }
+      if (completed.length < end) throw new Error("Reader history changed while filtering");
+      return { pagedTickets: completed.slice(skip, end), ticketPageMeta };
+    },
+    [context, scopeKey, sdk],
+  );
+
   const loadData = useCallback(
-    async (pageOverride?: number): Promise<VaultSnapshot | null> => {
+    async (): Promise<VaultSnapshot | null> => {
       const capturedScope = scopeKey;
       if (scopeKeyRef.current !== capturedScope) return null;
       const seq = ++loadSeqRef.current;
       pageSeqRef.current += 1;
       const currentNow = Math.floor(Date.now() / 1000);
-      const targetPage = Math.max(0, pageOverride ?? ticketPageRef.current);
+      pagePendingRef.current = false;
+      setLoadingPage(false);
+      const targetOffset = ticketOffsetRef.current;
+      const ticketFilter = ticketFilterRef.current;
 
       const hasVaultAddress =
         isValidAddress(context.vaultAddress) &&
         context.vaultAddress.toLowerCase() !== ZERO_ADDRESS.toLowerCase();
 
-      if (context.extraConfig?.previewFixture === true || !hasVaultAddress) {
+      if (context.extraConfig?.previewFixture === true && !readOnly) {
         if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) {
           return null;
         }
-        const previewSnap = buildPreviewSnapshot(marketPhase !== "internal-market", currentNow);
+        const previewSnap = buildPreviewSnapshot(marketPhase !== "internal-market", currentNow, context.chainId, targetOffset, ticketFilter);
+        setPageError(false);
         setSnapshot(previewSnap);
         setUsingPreviewData(true);
         setReadError(null);
@@ -1359,90 +1281,29 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       setLoadingReader(true);
 
       try {
-        const readerAddress = resolvePremiumReader(context.chainId);
-        if (!readerAddress) {
-          throw new Error("PremiumReader is not bound for the active chain.");
+        const readerAddress = resolvePremiumReader(context);
+        const hostVault = context.host?.vaultInfo;
+        if (hostVault?.found && ((hostVault.vault && hostVault.vault.toLowerCase() !== context.vaultAddress.toLowerCase()) ||
+            (hostVault.vaultFactory && hostVault.vaultFactory.toLowerCase() !== context.factoryAddress?.toLowerCase()))) {
+          throw new Error("Vault and host binding disagree");
+        }
+        if (!hasVaultAddress || !readerAddress) {
+          throw new Error("Missing Reader or vault binding.");
         }
 
         const [globalRaw, metaRaw] = await Promise.all([
-          sdk.readContract<{
-            blockNumber: bigint;
-            blockTimestamp: bigint;
-            taxToken: Address;
-            quoteToken: Address;
-            quoteDecimals: number;
-            paused: boolean;
-            premiumEnabled: boolean;
-            redemptionPair: Address;
-            priceOracle: Address;
-            config: {
-              floorFundBps: number;
-              dividendFundBps: number;
-              buybackFundBps: number;
-              referralFundBps: number;
-              lockDays: number;
-              premiumExtraBps: number;
-              buyIntervalSeconds: number;
-              purchaseReserveBps: number;
-              referralGen1Bps: number;
-              referralGen2Bps: number;
-              minStakePrincipal: bigint;
-              rootInviter: Address;
-            };
-            premiumBps: number;
-            poolCapBps: number;
-            floorBudget: bigint;
-            dividendBudget: bigint;
-            buybackBudget: bigint;
-            referralQuoteBudget: bigint;
-            referralPool: bigint;
-            globalWeight: bigint;
-            totals: {
-              locked: bigint;
-              principalClaimed: bigint;
-              redeemedToken: bigint;
-              redeemedQuote: bigint;
-              dividendPaid: bigint;
-              referralAccrued: bigint;
-              referralPaid: bigint;
-            };
-            revenue: {
-              dividendAllocated: bigint;
-              injectedDividend: bigint;
-              referralTokensPaid: bigint;
-            };
-            automation: {
-              pendingAfter: bigint;
-            };
-            refill: {
-              triggerBnbReserve: bigint;
-            };
-            previewNextBuyAt: bigint;
-            lockerFeeOk: boolean;
-            lockerCreationFee: bigint;
-          }>({
-            contract: "PremiumReader",
-            address: readerAddress,
-            abi: premiumReaderAbi,
-            functionName: "globalSummary",
-            args: [context.vaultAddress],
-          }),
-          sdk.readContract<{
-            taxTokenSymbol: string;
-            quoteSymbol: string;
-            quoteDecimals: number;
-            tokenPhase: number;
-            spotPriceX18: bigint;
-            spotPremiumPriceX18: bigint;
-          }>({
-            contract: "PremiumReader",
-            address: readerAddress,
-            abi: premiumReaderAbi,
-            functionName: "vaultMeta",
-            args: [context.vaultAddress],
-          }),
+          readPremium(sdk, "globalSummary", [context.vaultAddress]),
+          readPremium(sdk, "vaultMeta", [context.vaultAddress]),
         ]);
 
+        if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) return null;
+        if (!context.tokenAddress || globalRaw.taxToken.toLowerCase() !== context.tokenAddress.toLowerCase() ||
+            metaRaw.taxToken.toLowerCase() !== globalRaw.taxToken.toLowerCase() ||
+            metaRaw.quoteToken.toLowerCase() !== globalRaw.quoteToken.toLowerCase() ||
+            metaRaw.quoteDecimals !== globalRaw.quoteDecimals || globalRaw.blockTimestamp <= 0n ||
+            !metaRaw.taxTokenSymbol.trim() || !metaRaw.quoteSymbol.trim()) {
+          throw new Error("Reader asset metadata does not match the vault");
+        }
         let userTokenBalance = 0n;
         let userTokenAllowance = 0n;
         let userQuoteBalance = 0n;
@@ -1451,6 +1312,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         let userQuotaGenerated = 0n;
         let userQuotaUsed = 0n;
         let userQuotaAvailable = 0n;
+        let userPrincipalClaimed = 0n;
         let userDividendClaimed = 0n;
         let userReferralPending = 0n;
         let userReferralPaid = 0n;
@@ -1463,8 +1325,14 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         let userInviter: Address = ZERO_ADDRESS;
         let userBindingFinalized = false;
         let userIsQualifiedInviter = false;
-        let userLastRedeemAt = 0;
+        let userNextRedeemAt = 0;
+        let activeLockedTotal = 0n;
+        let activeUnclaimedTotal = 0n;
+        let activeDividendPending = 0n;
+        let activeWeightTotal = 0n;
+        let userWeightShareBps = 0n;
         let activeTicketCount = 0;
+        let totalTicketCount = 0;
         let activeTickets: TicketView[] = [];
         let pagedTickets: TicketView[] = [];
         let ticketPageMeta: TicketPageMeta = {
@@ -1477,79 +1345,27 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         };
 
         const lockDays = Number(globalRaw.config.lockDays);
-        const chainNow = Number(globalRaw.blockTimestamp) || currentNow;
+        const chainNow = Number(globalRaw.blockTimestamp);
+        const readerTimeOffset = chainNow - Math.floor(Date.now() / 1000);
 
         if (context.userAddress) {
-          const offset = BigInt(targetPage * TICKETS_PAGE_SIZE);
-          const limit = BigInt(TICKETS_PAGE_SIZE);
-
-          const [userSummaryTuple, referralPreviewRaw, ticketPageRaw] = await Promise.all([
-            sdk.readContract<
-              readonly [
-                {
-                  walletTokenBalance: bigint;
-                  walletQuoteBalance: bigint;
-                  walletNativeBalance: bigint;
-                  tokenAllowance: bigint;
-                  quoteAllowance: bigint;
-                  lastRedeemAt: bigint;
-                  activeTicketCount: bigint;
-                  totalTicketCount: bigint;
-                  stats: {
-                    dividendPaid: bigint;
-                    referralAccrued: bigint;
-                    referralPaid: bigint;
-                  };
-                  totalQuotaGenerated: bigint;
-                  totalQuotaUsed: bigint;
-                  totalQuotaRemaining: bigint;
-                  inviter: Address;
-                  bindingFinalized: boolean;
-                  isQualifiedInviter: boolean;
-                  directChildCount: bigint;
-                  referralPending: bigint;
-                },
-                readonly ReaderTicketSnapshot[],
-              ]
-            >({
-              contract: "PremiumReader",
-              address: readerAddress,
-              abi: premiumReaderAbi,
-              functionName: "userSummary",
-              args: [context.vaultAddress, context.userAddress],
-            }),
-            sdk.readContract<{
-              referralClaimableNow: bigint;
-              isPartialClaim: boolean;
-              canClaimNow: boolean;
-              referralBuySpend: bigint;
-            }>({
-              contract: "PremiumReader",
-              address: readerAddress,
-              abi: premiumReaderAbi,
-              functionName: "userReferralPreview",
-              args: [context.vaultAddress, context.userAddress],
-            }),
-            sdk.readContract<{
-              meta: {
-                snapshotBlock: bigint;
-                offset: bigint;
-                limit: bigint;
-                nextOffset: bigint;
-                total: bigint;
-                hasMore: boolean;
-              };
-              items: readonly ReaderTicketSnapshot[];
-            }>({
-              contract: "PremiumReader",
-              address: readerAddress,
-              abi: premiumReaderAbi,
-              functionName: "userTicketsPage",
-              args: [context.vaultAddress, context.userAddress, offset, limit],
-            }),
+          const [userSummaryTuple, referralPreviewRaw] = await Promise.all([
+            readPremium(sdk, "userSummary", [context.vaultAddress, context.userAddress]),
+            readPremium(sdk, "userReferralPreview", [context.vaultAddress, context.userAddress]),
           ]);
 
+          if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) return null;
           const [uSum, uActiveRaw] = userSummaryTuple;
+          if (BigInt(uActiveRaw.length) !== uSum.activeTicketCount || uSum.activeTicketCount > uSum.totalTicketCount ||
+              new Set(uActiveRaw.map(item => item.id)).size !== uActiveRaw.length ||
+              uActiveRaw.some(item => item.settled || item.record.owner.toLowerCase() !== context.userAddress!.toLowerCase())) {
+            throw new Error("Reader active ticket list is inconsistent");
+          }
+          activeLockedTotal = uSum.activeLockedTotal;
+          activeUnclaimedTotal = uSum.activeUnclaimedTotal;
+          activeDividendPending = uSum.activeDividendPending;
+          activeWeightTotal = uSum.activeWeightTotal;
+          userWeightShareBps = uSum.userWeightShareBps;
           userTokenBalance = uSum.walletTokenBalance;
           userTokenAllowance = uSum.tokenAllowance;
           userQuoteBalance = uSum.walletQuoteBalance;
@@ -1558,6 +1374,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           userQuotaGenerated = uSum.totalQuotaGenerated;
           userQuotaUsed = uSum.totalQuotaUsed;
           userQuotaAvailable = uSum.totalQuotaRemaining;
+          userPrincipalClaimed = uSum.stats.principalClaimed;
           userDividendClaimed = uSum.stats.dividendPaid;
           userReferralPending = uSum.referralPending;
           userReferralPaid = uSum.stats.referralPaid;
@@ -1567,118 +1384,66 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           userReferralBuySpend = referralPreviewRaw.referralBuySpend;
           userDirectChildCount = Number(uSum.directChildCount);
           if (userDirectChildCount > 0 && Number(globalRaw.config.referralFundBps) > 0) {
-            const directChildren: Address[] = [];
             let childOffset = 0n;
+            const visited = new Set<string>();
             const childPageLimit = 50n;
-            const maxChildPages = 10;
-            for (let pageIdx = 0; pageIdx < maxChildPages; pageIdx += 1) {
-              const childPage = await sdk.readContract<{
-                meta: { nextOffset: bigint; total: bigint; hasMore: boolean };
-                items: readonly { child: Address }[];
-              }>({
-                contract: "PremiumReader",
-                address: readerAddress,
-                abi: premiumReaderAbi,
-                functionName: "directChildrenPage",
-                args: [context.vaultAddress, context.userAddress, childOffset, childPageLimit],
-              });
-              for (const entry of childPage.items) {
-                directChildren.push(entry.child);
+            while (childOffset < uSum.directChildCount) {
+              if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) return null;
+              const childPage = await readPremium(sdk, "directChildrenPage", [context.vaultAddress, context.userAddress, childOffset, childPageLimit]);
+              if (childPage.meta.total !== uSum.directChildCount || childPage.meta.nextOffset > uSum.directChildCount ||
+                  childPage.meta.hasMore !== (childPage.meta.nextOffset < uSum.directChildCount) ||
+                  childPage.meta.nextOffset !== childOffset + BigInt(childPage.items.length) || !childPage.items.length) {
+                throw new Error("Reader direct child page changed");
               }
-              if (!childPage.meta.hasMore || childPage.items.length === 0) break;
               childOffset = childPage.meta.nextOffset;
-            }
-            if (directChildren.length > 0) {
-              const chunkSize = 25;
-              let indirectTotal = 0;
+              const directChildren = childPage.items.map(item => item.child);
+              for (const child of directChildren) {
+                if (visited.has(child.toLowerCase())) throw new Error("Duplicate Reader child");
+                visited.add(child.toLowerCase());
+              }
+              const chunkSize = 10;
               for (let start = 0; start < directChildren.length; start += chunkSize) {
+                if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) return null;
                 const slice = directChildren.slice(start, start + chunkSize);
                 const subPages = await Promise.all(
                   slice.map((childAddr) =>
-                    sdk.readContract<{
-                      meta: { total: bigint };
-                    }>({
-                      contract: "PremiumReader",
-                      address: readerAddress,
-                      abi: premiumReaderAbi,
-                      functionName: "directChildrenPage",
-                      args: [context.vaultAddress, childAddr, 0n, 1n],
-                    }),
+                    readPremium(sdk, "directChildrenPage", [context.vaultAddress, childAddr, 0n, 1n]),
                   ),
                 );
                 for (const sub of subPages) {
-                  indirectTotal += Number(sub.meta.total);
+                  userIndirectChildCount += Number(sub.meta.total);
                 }
               }
-              userIndirectChildCount = indirectTotal;
             }
           }
+          if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) return null;
           userInviter = uSum.inviter;
           userBindingFinalized = uSum.bindingFinalized;
           userIsQualifiedInviter = uSum.isQualifiedInviter;
-          userLastRedeemAt = Number(uSum.lastRedeemAt);
+          userNextRedeemAt = Number(uSum.nextRedeemAt);
           activeTicketCount = Number(uSum.activeTicketCount);
+          totalTicketCount = Number(uSum.totalTicketCount);
 
           activeTickets = [...uActiveRaw]
             .map((item) => mapReaderTicket(item, lockDays, chainNow, releaseCycleSeconds(context.chainId)))
-            .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+            .sort(oldestFirst);
 
-          const pageTotal = Number(ticketPageRaw.meta.total);
-          let resolvedPage = ticketPageRaw;
-          if (targetPage > 0 && pageTotal > 0 && ticketPageRaw.items.length === 0) {
-            const clampedPage = Math.max(0, Math.ceil(pageTotal / TICKETS_PAGE_SIZE) - 1);
-            resolvedPage = await sdk.readContract<{
-              meta: {
-                snapshotBlock: bigint;
-                offset: bigint;
-                limit: bigint;
-                nextOffset: bigint;
-                total: bigint;
-                hasMore: boolean;
-              };
-              items: readonly ReaderTicketSnapshot[];
-            }>({
-              contract: "PremiumReader",
-              address: readerAddress,
-              abi: premiumReaderAbi,
-              functionName: "userTicketsPage",
-              args: [
-                context.vaultAddress,
-                context.userAddress,
-                BigInt(clampedPage * TICKETS_PAGE_SIZE),
-                limit,
-              ],
-            });
-            if (mountedRef.current && scopeKeyRef.current === capturedScope && loadSeqRef.current === seq) {
-              setTicketPageIndex(clampedPage);
-            }
-          }
-
-          pagedTickets = resolvedPage.items.map((item) =>
-            mapReaderTicket(item, lockDays, chainNow, releaseCycleSeconds(context.chainId)),
-          );
-          ticketPageMeta = {
-            snapshotBlock: resolvedPage.meta.snapshotBlock,
-            offset: Number(resolvedPage.meta.offset),
-            limit: Number(resolvedPage.meta.limit),
-            nextOffset: Number(resolvedPage.meta.nextOffset),
-            total: Number(resolvedPage.meta.total),
-            hasMore: resolvedPage.meta.hasMore,
-          };
+          ({ pagedTickets, ticketPageMeta } = await readTicketPage(
+            targetOffset, totalTicketCount, activeTickets, lockDays, globalRaw.blockNumber, ticketFilter,
+          ));
         }
 
         if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) {
           return null;
         }
 
-        const isNative = globalRaw.quoteToken.toLowerCase() === ZERO_ADDRESS.toLowerCase();
-        const quoteSymbol =
-          metaRaw.quoteSymbol || (isNative ? "BNB" : context.paymentToken?.symbol || "QUOTE");
-
         const nextSnapshot: VaultSnapshot = {
           snapshotBlock: globalRaw.blockNumber,
           tokenPhase: Number(metaRaw.tokenPhase),
-          tokenSymbolFromReader: metaRaw.taxTokenSymbol || "",
+          tokenSymbolFromReader: metaRaw.taxTokenSymbol,
+          portalStatus: Number(metaRaw.portalStatus),
+          lockerFeeOk: globalRaw.lockerFeeOk,
+          readerTimeOffset,
           config: {
             floorFundBps: Number(globalRaw.config.floorFundBps),
             dividendFundBps: Number(globalRaw.config.dividendFundBps),
@@ -1699,7 +1464,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           isPremiumEnabled: globalRaw.premiumEnabled,
           redemptionPair: globalRaw.redemptionPair,
           quoteToken: globalRaw.quoteToken,
-          quoteSymbol,
+          quoteSymbol: metaRaw.quoteSymbol,
           quoteDecimals: Number(globalRaw.quoteDecimals),
           floorBudget: globalRaw.floorBudget,
           dividendBudget: globalRaw.dividendBudget,
@@ -1707,14 +1472,11 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           referralQuoteBudget: globalRaw.referralQuoteBudget,
           referralPool: globalRaw.referralPool,
           globalWeight: globalRaw.globalWeight,
-          totalBurned: globalRaw.totals.redeemedToken,
-          totalDividendAllocated:
-            globalRaw.revenue.dividendAllocated + globalRaw.revenue.injectedDividend,
-          totalReferralPaid: globalRaw.revenue.referralTokensPaid,
+          stats: globalRaw,
+          tokenDecimals: Number(metaRaw.taxTokenDecimals),
           lockerCreationFee: globalRaw.lockerFeeOk ? globalRaw.lockerCreationFee : 0n,
           triggerBnbReserve: globalRaw.refill.triggerBnbReserve,
-          nextBuybackAt: Number(globalRaw.previewNextBuyAt || globalRaw.automation.pendingAfter),
-          spotPriceX18: metaRaw.spotPriceX18,
+          nextBuybackAt: globalRaw.automation.pending ? Number(globalRaw.automation.pendingAfter) : 0,
           premiumPriceX18: metaRaw.spotPremiumPriceX18,
           userTokenBalance,
           userTokenAllowance,
@@ -1724,6 +1486,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           userQuotaGenerated,
           userQuotaUsed,
           userQuotaAvailable,
+          userPrincipalClaimed,
+          injectedTotal: globalRaw.revenue.injectedFloor + globalRaw.revenue.injectedDividend +
+            globalRaw.revenue.injectedBuyback + globalRaw.revenue.injectedReferralQuote,
+          triggerFunded: globalRaw.refill.triggerBnbFunded,
           userDividendClaimed,
           userReferralPending,
           userReferralPaid,
@@ -1736,13 +1502,24 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           userInviter,
           userBindingFinalized,
           userIsQualifiedInviter,
-          userLastRedeemAt,
+          userNextRedeemAt,
+          activeLockedTotal,
+          activeUnclaimedTotal,
+          activeDividendPending,
+          activeWeightTotal,
+          userWeightShareBps,
           activeTicketCount,
           tickets: activeTickets,
+          ticketFilter,
+          totalTicketCount,
           pagedTickets,
           ticketPageMeta,
         };
 
+        ticketOffsetRef.current = ticketPageMeta.offset;
+        setPageError(false);
+        // The previous interval tick may predate the clock sample used by this snapshot.
+        setNowSec(Math.floor(Date.now() / 1000));
         setSnapshot(nextSnapshot);
         setReadError(null);
         setLoadingReader(false);
@@ -1758,146 +1535,72 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       }
     },
     [
-      context.chainId,
-      context.extraConfig?.previewFixture,
-      context.paymentToken?.symbol,
-      context.userAddress,
-      context.vaultAddress,
+      context,
+      readOnly,
       marketPhase,
+      readTicketPage,
       scopeKey,
-      sdk.readContract,
+      sdk,
       t,
     ],
   );
 
   const handleTicketPageChange = useCallback(
-    async (nextPage: number) => {
-      const safePage = Math.max(0, nextPage);
-      if (usingPreviewData || !context.userAddress || !snapshot) {
-        setTicketPageIndex(safePage);
-        return;
-      }
-      const readerAddress = resolvePremiumReader(context.chainId);
-      if (!readerAddress) return;
-
+    async (requested: number, filter: TicketFilter = ticketFilterRef.current) => {
       const capturedScope = scopeKey;
-      if (scopeKeyRef.current !== capturedScope) return;
+      if (!snapshot || scopeKeyRef.current !== capturedScope || pagePendingRef.current) return;
+      if (!usingPreviewData && (!context.userAddress || activeTxTokenRef.current !== 0)) return;
+      const switching = filter !== snapshot.ticketFilter;
+      const offset = switching ? 0 : requested;
+      if (!switching && (!Number.isSafeInteger(offset) || offset % TICKETS_PAGE_SIZE !== 0 ||
+          offset < 0 || offset >= snapshot.ticketPageMeta.total || offset === snapshot.ticketPageMeta.offset)) return;
+
+      // A slow background refresh must not replace a page chosen afterwards.
       loadSeqRef.current += 1;
       const pSeq = ++pageSeqRef.current;
+      const current = () => mountedRef.current && scopeKeyRef.current === capturedScope && pageSeqRef.current === pSeq;
+      pagePendingRef.current = true;
       setLoadingPage(true);
+      setLoadingReader(false);
       try {
-        let resolvedPageNum = safePage;
-        let pageRaw = await sdk.readContract<{
-          meta: {
-            snapshotBlock: bigint;
-            snapshotTimestamp: bigint;
-            offset: bigint;
-            limit: bigint;
-            nextOffset: bigint;
-            total: bigint;
-            hasMore: boolean;
-          };
-          items: readonly ReaderTicketSnapshot[];
-        }>({
-          contract: "PremiumReader",
-          address: readerAddress,
-          abi: premiumReaderAbi,
-          functionName: "userTicketsPage",
-          args: [
-            context.vaultAddress,
-            context.userAddress,
-            BigInt(safePage * TICKETS_PAGE_SIZE),
-            BigInt(TICKETS_PAGE_SIZE),
-          ],
-        });
-        if (!mountedRef.current || scopeKeyRef.current !== capturedScope || pageSeqRef.current !== pSeq) {
-          return;
-        }
-        const pageTotal = Number(pageRaw.meta.total);
-        if (safePage > 0 && pageTotal > 0 && pageRaw.items.length === 0) {
-          resolvedPageNum = Math.max(0, Math.ceil(pageTotal / TICKETS_PAGE_SIZE) - 1);
-          pageRaw = await sdk.readContract<{
-            meta: {
-              snapshotBlock: bigint;
-              snapshotTimestamp: bigint;
-              offset: bigint;
-              limit: bigint;
-              nextOffset: bigint;
-              total: bigint;
-              hasMore: boolean;
-            };
-            items: readonly ReaderTicketSnapshot[];
-          }>({
-            contract: "PremiumReader",
-            address: readerAddress,
-            abi: premiumReaderAbi,
-            functionName: "userTicketsPage",
-            args: [
-              context.vaultAddress,
-              context.userAddress,
-              BigInt(resolvedPageNum * TICKETS_PAGE_SIZE),
-              BigInt(TICKETS_PAGE_SIZE),
-            ],
-          });
-          if (!mountedRef.current || scopeKeyRef.current !== capturedScope || pageSeqRef.current !== pSeq) {
-            return;
-          }
-        }
-        const chainNow = Number(pageRaw.meta.snapshotTimestamp) || Math.floor(Date.now() / 1000);
-        ticketPageRef.current = resolvedPageNum;
-        setTicketPageIndex(resolvedPageNum);
-        setSnapshot((prev) =>
-          prev
-            ? {
-                ...prev,
-                pagedTickets: pageRaw.items.map((item) =>
-                  mapReaderTicket(item, prev.config.lockDays, chainNow, releaseCycleSeconds(context.chainId)),
-                ),
-                ticketPageMeta: {
-                  snapshotBlock: pageRaw.meta.snapshotBlock,
-                  offset: Number(pageRaw.meta.offset),
-                  limit: Number(pageRaw.meta.limit),
-                  nextOffset: Number(pageRaw.meta.nextOffset),
-                  total: Number(pageRaw.meta.total),
-                  hasMore: pageRaw.meta.hasMore,
-                },
-              }
-            : prev,
-        );
-        setReadError(null);
+        const { pagedTickets, ticketPageMeta } = usingPreviewData
+          ? buildPreviewSnapshot(marketPhase !== "internal-market", Math.floor(Date.now() / 1000), context.chainId, offset, filter)
+          : await readTicketPage(offset, snapshot.totalTicketCount, snapshot.tickets, snapshot.config.lockDays, snapshot.snapshotBlock, filter);
+        if (!current()) return;
+        ticketOffsetRef.current = ticketPageMeta.offset;
+        ticketFilterRef.current = filter;
+        setExpandedId(null);
+        setPageError(false);
+        setSnapshot(prev => prev ? { ...prev, pagedTickets, ticketPageMeta, ticketFilter: filter } : prev);
       } catch {
-        if (!mountedRef.current || scopeKeyRef.current !== capturedScope || pageSeqRef.current !== pSeq) {
-          return;
-        }
-        setReadError(t("reader.failedBody"));
+        if (current()) setPageError(true);
       } finally {
-        if (mountedRef.current && scopeKeyRef.current === capturedScope && pageSeqRef.current === pSeq) {
+        if (current()) {
+          pagePendingRef.current = false;
           setLoadingPage(false);
         }
       }
     },
-    [context.chainId, context.userAddress, context.vaultAddress, scopeKey, sdk, snapshot, t, usingPreviewData],
+    [context.chainId, context.userAddress, marketPhase, readTicketPage, scopeKey, snapshot, usingPreviewData],
   );
 
   useEffect(() => {
-    void loadData();
+    if (activeTxTokenRef.current === 0 && !pagePendingRef.current) void loadData();
     const timer = setInterval(() => {
-      if (activeTxTokenRef.current === 0) {
-        void loadData();
-      }
+      if (activeTxTokenRef.current === 0 && !pagePendingRef.current) void loadData();
     }, 20_000);
     return () => clearInterval(timer);
   }, [loadData]);
 
   useEffect(() => {
-    if (!usingPreviewData || context.extraConfig?.previewFixture !== true) return;
-    setSnapshot(buildPreviewSnapshot(marketPhase !== "internal-market", Math.floor(Date.now() / 1000)));
-  }, [context.extraConfig?.previewFixture, marketPhase, usingPreviewData]);
+    if (dexAvailable) setWaitingMarket(false);
+  }, [dexAvailable]);
 
   // Real-time inviter pre-validation via PremiumReader.checkInviter
   useEffect(() => {
+    const seq = ++inviterSeqRef.current;
     const trimmed = inviterInput.trim();
-    const readerAddress = resolvePremiumReader(context.chainId);
+    const readerAddress = resolvePremiumReader(context);
     if (
       usingPreviewData ||
       !snapshot ||
@@ -1915,23 +1618,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     }
 
     const capturedScope = scopeKeyRef.current;
-    const seq = ++inviterSeqRef.current;
     setInviterCheck({ candidate: trimmed, checking: true, valid: null, reason: null });
 
     const timer = setTimeout(() => {
-      void sdk
-        .readContract<{
-          alreadyFinalized: boolean;
-          isSelf: boolean;
-          userIsRoot: boolean;
-          candidateValid: boolean;
-        }>({
-          contract: "PremiumReader",
-          address: readerAddress,
-          abi: premiumReaderAbi,
-          functionName: "checkInviter",
-          args: [context.vaultAddress, context.userAddress as Address, trimmed as Address],
-        })
+      void readPremium(sdk, "checkInviter", [context.vaultAddress, context.userAddress as Address, trimmed as Address])
         .then((res) => {
           if (!mountedRef.current || scopeKeyRef.current !== capturedScope || inviterSeqRef.current !== seq) {
             return;
@@ -1963,11 +1653,12 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         });
     }, 250);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      inviterSeqRef.current += 1;
+    };
   }, [
-    context.chainId,
-    context.userAddress,
-    context.vaultAddress,
+    context,
     inviterInput,
     sdk,
     snapshot,
@@ -1976,10 +1667,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
   const active = snapshot ?? buildEmptyVaultSnapshot(nowSec);
   const hasRealSnapshot = usingPreviewData || snapshot !== null;
-  const tokenSymbol =
-    context.tokenSymbol && context.tokenSymbol !== "TOKEN"
-      ? context.tokenSymbol
-      : active.tokenSymbolFromReader || context.tokenSymbol || "TOKEN";
+  const tokenSymbol = active.tokenSymbolFromReader;
+  const hasAccount = usingPreviewData || Boolean(context.userAddress);
   const isNativeQuote = active.quoteToken.toLowerCase() === ZERO_ADDRESS.toLowerCase();
   const buybackEnabled = active.config.buybackFundBps > 0;
   const referralEnabled = active.config.referralFundBps > 0;
@@ -1987,10 +1676,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     Boolean(context.userAddress) &&
     active.config.rootInviter.toLowerCase() !== ZERO_ADDRESS.toLowerCase() &&
     context.userAddress!.toLowerCase() === active.config.rootInviter.toLowerCase();
-  const premiumPct = Math.round(active.premiumBps / 100);
-  const effectiveDexEnabled = usingPreviewData
-    ? marketPhase !== "internal-market"
-    : dexAvailable && active.isPremiumEnabled;
+  const inviterPlaceholder = t(active.config.rootInviter.toLowerCase() !== ZERO_ADDRESS.toLowerCase()
+    ? "stake.inviterDefaultRoot" : "stake.inviterPlaceholder");
+  const premiumPct = active.premiumBps / 100;
+  const effectiveDexEnabled = active.isPremiumEnabled && (readOnly ? active.portalStatus === 4 : dexAvailable);
 
   // Reset injectTarget cleanly if vault switch hides the previously selected tab
   useEffect(() => {
@@ -2004,63 +1693,51 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     }
   }, [buybackEnabled, injectTarget, isNativeQuote, referralEnabled]);
 
-  const parsedStakeAmount = useMemo(() => safeParseUnits(stakeInput, tokenDecimals), [stakeInput]);
-  const parsedRedeemAmount = useMemo(() => safeParseUnits(redeemInput, tokenDecimals), [redeemInput]);
+  const parsedStakeAmount = useMemo(() => safeParseUnits(stakeInput, tokenDecimals), [stakeInput, tokenDecimals]);
+  const parsedRedeemAmount = useMemo(() => safeParseUnits(redeemInput, tokenDecimals), [redeemInput, tokenDecimals]);
   const parsedInjectAmount = useMemo(
     () => safeParseUnits(injectInput, injectTarget === "trigger" ? 18 : active.quoteDecimals),
     [injectInput, injectTarget, active.quoteDecimals],
   );
 
-  const totalUnclaimedPrincipal = useMemo(
-    () => active.tickets.reduce((acc, item) => acc + item.unclaimedPrincipal, 0n),
-    [active.tickets],
-  );
-  const totalClaimableDividends = useMemo(
-    () => active.tickets.reduce((acc, item) => acc + item.dividendPending, 0n),
-    [active.tickets],
-  );
-  const totalMyWeight = useMemo(
-    () => active.tickets.reduce((acc, item) => acc + item.weight, 0n),
-    [active.tickets],
-  );
-  const mySharePct = useMemo(() => {
-    if (active.globalWeight <= 0n || totalMyWeight <= 0n) return "0.00";
-    const scaled = (totalMyWeight * 10_000n) / active.globalWeight;
-    return (Number(scaled) / 100).toFixed(2);
-  }, [active.globalWeight, totalMyWeight]);
+  const totalUnclaimedPrincipal = active.activeUnclaimedTotal;
+  const totalClaimableDividends = active.activeDividendPending;
+  const totalMyWeight = active.activeWeightTotal;
+  const mySharePct = (Number(active.userWeightShareBps) / 100).toFixed(2);
 
-  const dailyReleaseEstimate = useMemo(() => {
-    const days = BigInt(Math.max(1, active.config.lockDays));
-    return parsedStakeAmount / days;
-  }, [parsedStakeAmount, active.config.lockDays]);
+  // PremiumLockerSchedule allocates leftover basis points to the first release.
+  const periods = BigInt(Math.max(1, active.config.lockDays));
+  const cycleBps = BPS_DENOM / periods;
+  const firstBps = BPS_DENOM - (periods - 1n) * cycleBps;
+  const firstReleaseEstimate = (parsedStakeAmount * firstBps) / BPS_DENOM;
+  const dailyReleaseEstimate = (parsedStakeAmount * cycleBps) / BPS_DENOM;
 
   const redeemWalletNeeded = useMemo(() => {
     if (!useUnclaimedFirst) return parsedRedeemAmount;
     return parsedRedeemAmount > totalUnclaimedPrincipal ? parsedRedeemAmount - totalUnclaimedPrincipal : 0n;
   }, [parsedRedeemAmount, totalUnclaimedPrincipal, useUnclaimedFirst]);
 
-  const estimatedRedeemQuote = useMemo(() => {
-    if (parsedRedeemAmount <= 0n || active.premiumPriceX18 <= 0n) return 0n;
-    const rawOut = (parsedRedeemAmount * active.premiumPriceX18) / ONE_E18;
-    return rawOut > active.floorBudget ? active.floorBudget : rawOut;
-  }, [parsedRedeemAmount, active.premiumPriceX18, active.floorBudget]);
+  // Indicative only. The signed Reader quote at submission still determines the fill.
+  const sale = useMemo(() => {
+    const principal = useUnclaimedFirst ? totalUnclaimedPrincipal : 0n;
+    const funds = active.userTokenBalance + principal;
+    const quota = active.userQuotaAvailable;
+    const available = funds < quota ? funds : quota;
+    const rate = active.premiumPriceX18 * 10n ** BigInt(active.quoteDecimals);
+    const scale = ONE_E18 * 10n ** BigInt(tokenDecimals);
+    const poolLimit = rate > 0n ? active.floorBudget * scale / rate : available;
+    const limit = active.floorBudget === 0n ? 0n : poolLimit < available ? poolLimit : available;
+    const fill = parsedRedeemAmount < limit ? parsedRedeemAmount : limit;
+    const fromPrincipal = fill < principal ? fill : principal;
+    return {
+      limit, fromPrincipal, fromWallet: fill - fromPrincipal,
+      quote: fill * rate / scale,
+      poolLimited: limit < available && parsedRedeemAmount > limit,
+    };
+  }, [useUnclaimedFirst, totalUnclaimedPrincipal, active.userTokenBalance, active.userQuotaAvailable,
+    active.premiumPriceX18, active.quoteDecimals, active.floorBudget, tokenDecimals, parsedRedeemAmount]);
 
-  const cooldownRemainingSec = useMemo(() => {
-    if (active.userLastRedeemAt <= 0) return 0;
-    const readyAt = active.userLastRedeemAt + releaseCycleSeconds(context.chainId);
-    return readyAt > nowSec ? readyAt - nowSec : 0;
-  }, [active.userLastRedeemAt, context.chainId, nowSec]);
-
-  const buybackCountdownSec = useMemo(() => {
-    if (!buybackEnabled || active.nextBuybackAt <= 0) return 0;
-    return Math.max(0, active.nextBuybackAt - nowSec);
-  }, [buybackEnabled, active.nextBuybackAt, nowSec]);
-
-  const buybackProgressPct = useMemo(() => {
-    if (!buybackEnabled || active.config.buyIntervalSeconds <= 0) return 0;
-    const elapsed = Math.max(0, active.config.buyIntervalSeconds - buybackCountdownSec);
-    return Math.min(100, Math.round((elapsed / active.config.buyIntervalSeconds) * 100));
-  }, [buybackEnabled, active.config.buyIntervalSeconds, buybackCountdownSec]);
+  const cooldownRemainingSec = Math.max(0, active.userNextRedeemAt - (nowSec + active.readerTimeOffset));
 
   const injectWalletBalance =
     injectTarget === "trigger" || isNativeQuote ? active.userNativeBalance : active.userQuoteBalance;
@@ -2079,9 +1756,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
   // Per-entry pre-flight validation messages (prevents clickable dead-end buttons)
   const stakeBlockError = useMemo(() => {
-    if (usingPreviewData || !hasRealSnapshot || !context.userAddress) return null;
-    if (active.activeTicketCount >= 10) {
-      return t("errors.maxActiveStakes");
+    if (!hasRealSnapshot || (!usingPreviewData && !context.userAddress)) return null;
+    if (active.activeTicketCount >= activeLimit) {
+      return t("errors.maxActiveStakes", undefined, { max: activeLimit });
     }
     if (parsedStakeAmount <= 0n) return null;
     if (active.config.minStakePrincipal > 0n && parsedStakeAmount < active.config.minStakePrincipal) {
@@ -2090,15 +1767,18 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     if (parsedStakeAmount > active.userTokenBalance) {
       return t("stake.insufficientToken");
     }
+    if (!active.lockerFeeOk) return t("reader.feeUnknown");
     if (active.lockerCreationFee > 0n && active.userNativeBalance < active.lockerCreationFee) {
       return t("stake.insufficientFeeBnb");
     }
     const trimmedInv = inviterInput.trim();
     if (referralEnabled && !userIsRootInviter && !active.userBindingFinalized && trimmedInv) {
       if (!isValidAddress(trimmedInv)) return t("errors.invalidInviterFormat");
+      if (!usingPreviewData && (inviterCheck.candidate !== trimmedInv || inviterCheck.checking)) return t("stake.inviterChecking");
       if (inviterCheck.candidate === trimmedInv && inviterCheck.checkError) {
         return t("stake.inviterCheckFailed");
       }
+      if (!usingPreviewData && inviterCheck.valid === null) return t("stake.inviterCheckFailed");
       if (inviterCheck.candidate === trimmedInv && inviterCheck.valid === false) {
         if (inviterCheck.reason === "self") return t("stake.inviterInvalidSelf");
         if (inviterCheck.reason === "userIsRoot") return t("stake.inviterInvalidRoot");
@@ -2108,14 +1788,17 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     return null;
   }, [
     active.activeTicketCount,
+    activeLimit,
     active.config.minStakePrincipal,
     active.lockerCreationFee,
+    active.lockerFeeOk,
     active.userBindingFinalized,
     active.userNativeBalance,
     active.userTokenBalance,
     context.userAddress,
     hasRealSnapshot,
     inviterCheck.candidate,
+    inviterCheck.checking,
     inviterCheck.checkError,
     inviterCheck.reason,
     inviterCheck.valid,
@@ -2128,7 +1811,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   ]);
 
   const redeemBlockError = useMemo(() => {
-    if (usingPreviewData || !hasRealSnapshot || !context.userAddress) return null;
+    if (!hasRealSnapshot || (!usingPreviewData && !context.userAddress)) return null;
     if (!effectiveDexEnabled) return null;
     if (active.floorBudget <= 0n) return t("redeem.insufficientPool");
     if (parsedRedeemAmount > 0n && parsedRedeemAmount > active.userQuotaAvailable) {
@@ -2152,7 +1835,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   ]);
 
   const injectBlockError = useMemo(() => {
-    if (usingPreviewData || !hasRealSnapshot || !context.userAddress) return null;
+    if (!hasRealSnapshot || (!usingPreviewData && !context.userAddress)) return null;
     if (parsedInjectAmount > 0n && parsedInjectAmount > injectWalletBalance) {
       return t("inject.insufficientBalance");
     }
@@ -2166,10 +1849,12 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     !active.userReferralCanClaimNow &&
     active.userReferralBuySpend <= 0n;
 
-  const writesBlockedReason = !usingPreviewData
+  const writesBlockedReason = readOnly ? t("reader.testnetReadOnly") : !usingPreviewData
     ? !context.userAddress
       ? t("states.connectWallet")
-      : sdk.wallet.isWrongNetwork
+      : !sdk.wallet.isConnected || sdk.wallet.address?.toLowerCase() !== context.userAddress.toLowerCase()
+        ? t("errors.walletChanged")
+      : sdk.wallet.isWrongNetwork || sdk.wallet.chainId !== context.chainId
         ? t("states.wrongNetwork", undefined, { chain: sdk.wallet.requiredChainLabel })
         : readError
           ? t("reader.failedTitle")
@@ -2180,33 +1865,28 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             : null
     : null;
 
-  const hasUnknownPendingTx = pendingTx?.status === "unknown" || pendingTx?.status === "confirming";
-  const baseWriteDisabled =
-    Boolean(writesBlockedReason) || !stakePhaseAvailable || busyAction !== null || hasUnknownPendingTx;
+  const baseWriteDisabled = Boolean(writesBlockedReason) || !stakePhaseAvailable || busyAction !== null || switching;
   const stakeDisabled =
-    baseWriteDisabled ||
-    active.activeTicketCount >= 10 ||
+    baseWriteDisabled || blocked("stake") ||
+    active.activeTicketCount >= activeLimit ||
     parsedStakeAmount <= 0n ||
     Boolean(stakeBlockError) ||
     inviterCheck.checking;
   const redeemDisabled =
-    baseWriteDisabled ||
+    baseWriteDisabled || blocked("redeem") ||
     !effectiveDexEnabled ||
     cooldownRemainingSec > 0 ||
     active.userQuotaAvailable <= 0n ||
     active.floorBudget <= 0n ||
     parsedRedeemAmount <= 0n ||
     Boolean(redeemBlockError);
-  const injectDisabled = baseWriteDisabled || parsedInjectAmount <= 0n || Boolean(injectBlockError);
+  const injectDisabled = baseWriteDisabled || blocked("inject") || parsedInjectAmount <= 0n || Boolean(injectBlockError);
 
-  const marketPhaseLabel =
-    marketPhase === "internal-market"
+  const marketPhaseLabel = effectiveDexEnabled
+    ? t("badges.premiumActive")
+    : active.portalStatus === 1 || (usingPreviewData && marketPhase === "internal-market")
       ? t("badges.curveStage")
-      : marketPhase === "dex-listed"
-        ? t("badges.premiumActive")
-        : effectiveDexEnabled
-          ? t("badges.premiumActive")
-          : t("badges.phaseUnknown");
+      : t("badges.phaseUnknown");
 
   const claimablePrincipalIds = useMemo(
     () =>
@@ -2231,15 +1911,15 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       const value = (active.userTokenBalance * BigInt(pct)) / 100n;
       setStakeInput(formatUnits(value, tokenDecimals));
     },
-    [active.userTokenBalance],
+    [active.userTokenBalance, tokenDecimals],
   );
 
   const setRedeemByPercent = useCallback(
     (pct: number) => {
-      const value = (active.userQuotaAvailable * BigInt(pct)) / 100n;
+      const value = (sale.limit * BigInt(pct)) / 100n;
       setRedeemInput(formatUnits(value, tokenDecimals));
     },
-    [active.userQuotaAvailable],
+    [sale.limit, tokenDecimals],
   );
 
   const setInjectByPercent = useCallback(
@@ -2257,154 +1937,6 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     [active.quoteDecimals, injectTarget, injectWalletBalance, isNativeQuote],
   );
 
-  const setScopePendingTx = useCallback((targetScope: string, next: PendingTxRecord | undefined) => {
-    setPendingTxByScope((prev) => {
-      if (next === undefined) {
-        const copy = { ...prev };
-        delete copy[targetScope];
-        return copy;
-      }
-      return { ...prev, [targetScope]: next };
-    });
-  }, []);
-
-  const finalizeConfirmedTx = useCallback(
-    async (
-      txScope: string,
-      hash: Address,
-      action: WriteActionKey,
-      kind: "approve" | "action",
-      successMessageKey: string,
-      onConfirmedReset?: () => void,
-      preSnapshot?: VaultSnapshot,
-    ): Promise<VaultSnapshot | null> => {
-      if (!mountedRef.current || scopeKeyRef.current !== txScope) {
-        setScopePendingTx(txScope, undefined);
-        return null;
-      }
-
-      const isPostTxFresh = (nextSnap: VaultSnapshot): boolean => {
-        if (!preSnapshot) return true;
-        if (kind === "approve") {
-          return action === "inject"
-            ? nextSnap.userQuoteAllowance !== preSnapshot.userQuoteAllowance
-            : nextSnap.userTokenAllowance !== preSnapshot.userTokenAllowance;
-        }
-        const sumUnclaimed = (snap: VaultSnapshot) =>
-          snap.tickets.reduce((acc, item) => acc + item.unclaimedPrincipal, 0n);
-        const sumDividends = (snap: VaultSnapshot) =>
-          snap.tickets.reduce((acc, item) => acc + item.dividendPending, 0n);
-        switch (action) {
-          case "stake":
-            return (
-              nextSnap.activeTicketCount !== preSnapshot.activeTicketCount ||
-              nextSnap.ticketPageMeta.total !== preSnapshot.ticketPageMeta.total ||
-              nextSnap.userTokenBalance !== preSnapshot.userTokenBalance
-            );
-          case "claimPrincipal":
-            return (
-              nextSnap.activeTicketCount !== preSnapshot.activeTicketCount ||
-              nextSnap.userTokenBalance !== preSnapshot.userTokenBalance ||
-              sumUnclaimed(nextSnap) !== sumUnclaimed(preSnapshot)
-            );
-          case "claimDividends":
-            return (
-              nextSnap.userDividendClaimed !== preSnapshot.userDividendClaimed ||
-              sumDividends(nextSnap) !== sumDividends(preSnapshot)
-            );
-          case "claimReferral":
-            return (
-              nextSnap.userReferralPending !== preSnapshot.userReferralPending ||
-              nextSnap.userReferralPaid !== preSnapshot.userReferralPaid ||
-              nextSnap.userTokenBalance !== preSnapshot.userTokenBalance
-            );
-          case "redeem":
-            return (
-              nextSnap.userQuotaUsed !== preSnapshot.userQuotaUsed ||
-              nextSnap.floorBudget !== preSnapshot.floorBudget ||
-              nextSnap.userTokenBalance !== preSnapshot.userTokenBalance
-            );
-          case "inject":
-            return (
-              nextSnap.floorBudget !== preSnapshot.floorBudget ||
-              nextSnap.dividendBudget !== preSnapshot.dividendBudget ||
-              nextSnap.buybackBudget !== preSnapshot.buybackBudget ||
-              nextSnap.referralPool !== preSnapshot.referralPool ||
-              nextSnap.triggerBnbReserve !== preSnapshot.triggerBnbReserve
-            );
-        }
-      };
-
-      void sdk.refetch();
-      let refreshed = await loadData();
-      if (!mountedRef.current || scopeKeyRef.current !== txScope) {
-        setScopePendingTx(txScope, undefined);
-        return null;
-      }
-
-      // Viem caches client.getBlockNumber() for ~4s by default, and load-balanced BSC RPC nodes
-      // can briefly serve a pre-tx block right after receipt confirmation. Poll Reader briefly
-      // until the post-tx state is observed (up to ~7.5s, exiting immediately on first fresh block).
-      if (refreshed && preSnapshot && !isPostTxFresh(refreshed)) {
-        for (let attempt = 0; attempt < 5; attempt += 1) {
-          await new Promise((resolve) => setTimeout(resolve, 1_500));
-          if (!mountedRef.current || scopeKeyRef.current !== txScope) {
-            setScopePendingTx(txScope, undefined);
-            return null;
-          }
-          const nextSnap = await loadData();
-          if (!mountedRef.current || scopeKeyRef.current !== txScope) {
-            setScopePendingTx(txScope, undefined);
-            return null;
-          }
-          if (nextSnap) {
-            refreshed = nextSnap;
-            if (isPostTxFresh(nextSnap)) break;
-          }
-        }
-      }
-
-      if (!refreshed) {
-        setScopePendingTx(txScope, {
-          hash,
-          action,
-          kind,
-          status: "confirmed_syncing",
-          syncDetail: t("tx.syncDetailReader"),
-        });
-        return null;
-      }
-
-      const stateStillStale = Boolean(preSnapshot && !isPostTxFresh(refreshed));
-      const fsiLagsReader =
-        refreshed.isPremiumEnabled && marketPhase === "internal-market";
-      if (stateStillStale) {
-        setScopePendingTx(txScope, {
-          hash,
-          action,
-          kind,
-          status: "confirmed_syncing",
-          syncDetail: t("tx.syncDetailReader"),
-        });
-      } else if (fsiLagsReader) {
-        setScopePendingTx(txScope, {
-          hash,
-          action,
-          kind,
-          status: "confirmed_syncing",
-          syncDetail: t("tx.syncDetailFsi"),
-        });
-      } else {
-        setScopePendingTx(txScope, undefined);
-      }
-
-      onConfirmedReset?.();
-      sdk.notify.success(t(successMessageKey));
-      return refreshed;
-    },
-    [loadData, marketPhase, sdk, setScopePendingTx, t],
-  );
-
   const reportActionError = useCallback(
     (action: WriteActionKey, message: string, toast = true) => {
       setError(message);
@@ -2414,290 +1946,228 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     [sdk.notify],
   );
 
-  const waitForAllowanceSync = useCallback(
-    async (
-      txScope: string,
-      initialRefreshed: VaultSnapshot | null,
-      checkSufficient: (snap: VaultSnapshot) => boolean,
-    ): Promise<VaultSnapshot | null> => {
-      if (initialRefreshed && checkSufficient(initialRefreshed)) {
-        return initialRefreshed;
-      }
-      // Load-balanced RPC nodes may lag 1 block behind the receipt node; poll Reader briefly.
-      let latest = initialRefreshed;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 1200));
-        if (!mountedRef.current || scopeKeyRef.current !== txScope) return null;
-        const nextSnap = await loadData();
-        if (nextSnap) {
-          latest = nextSnap;
-          if (checkSufficient(nextSnap)) return nextSnap;
-        }
-      }
-      return latest;
-    },
-    [loadData],
-  );
-
-  const runSimulatedWrite = useCallback(
-    async <TPrepared = undefined,>(params: {
-      action: WriteActionKey;
-      successMessageKey: string;
-      preApproveCheck?: (initialSnapshot: VaultSnapshot) => Promise<void>;
-      approval?: {
-        simulate: () => Promise<{ request: Parameters<typeof sdk.writeContract>[0] }>;
-        isSynced: (snap: VaultSnapshot) => boolean;
-      };
-      prepare?: (latestSnapshot: VaultSnapshot) => Promise<TPrepared>;
-      simulate: (
-        prepared: TPrepared,
-        latestSnapshot: VaultSnapshot,
-      ) => Promise<{ request: Parameters<typeof sdk.writeContract>[0] }>;
-      initialSnapshot: VaultSnapshot;
-      onConfirmedReset?: () => void;
-    }): Promise<boolean> => {
-      if (activeTxTokenRef.current !== 0) return false;
-      const txToken = ++txTokenSeqRef.current;
-      activeTxTokenRef.current = txToken;
-      const txScope = scopeKeyRef.current;
-      setBusyAction(params.action);
-      setError(null);
-      setActionError(null);
-
-      let activeKind: "approve" | "action" = params.approval ? "approve" : "action";
-      let submittedHash: Address | null = null;
-      let latestSnapshot = params.initialSnapshot;
-
-      try {
-        if (params.approval) {
-          if (params.preApproveCheck) {
-            activeKind = "action";
-            setBusyKind("action");
-            setBusyStage("preparing");
-            await withTimeout(
-              params.preApproveCheck(latestSnapshot),
-              PREPARE_TIMEOUT_MS,
-              "PREMIUM_PREPARE_TIMEOUT",
-            );
-            if (!mountedRef.current || scopeKeyRef.current !== txScope || activeTxTokenRef.current !== txToken) {
-              return false;
-            }
-          }
-
-          activeKind = "approve";
-          setBusyKind("approve");
-          setBusyStage("simulating");
-
-          const approveSim = await withTimeout(
-            params.approval.simulate(),
-            SIMULATE_TIMEOUT_MS,
-            "PREMIUM_SIMULATE_TIMEOUT",
-          );
-          if (!mountedRef.current || scopeKeyRef.current !== txScope || activeTxTokenRef.current !== txToken) {
-            return false;
-          }
-
-          setBusyStage("signing");
-          submittedHash = await sdk.writeContract(approveSim.request);
-          setScopePendingTx(txScope, {
-            hash: submittedHash,
-            action: params.action,
-            kind: "approve",
-            status: "confirming",
-          });
-
-          if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
-            setBusyStage("confirming");
-          }
-          const approveReceipt = await sdk.waitForTx(submittedHash);
-          if (approveReceipt.status !== "success") {
-            setScopePendingTx(txScope, undefined);
-            if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
-              reportActionError(params.action, t("errors.txReverted"));
-              void loadData();
-            }
-            return false;
-          }
-
-          if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
-            setBusyStage("syncing");
-          }
-          const confirmedApproveHash = submittedHash;
-          const initialRefreshed = await finalizeConfirmedTx(
-            txScope,
-            confirmedApproveHash,
-            params.action,
-            "approve",
-            "messages.approveSuccess",
-            undefined,
-            latestSnapshot,
-          );
-          // Approve receipt is confirmed; clear submittedHash before Step 2 so Step 2 errors don't misattribute Step 1's hash
-          submittedHash = null;
-
-          if (!mountedRef.current || scopeKeyRef.current !== txScope || activeTxTokenRef.current !== txToken) {
-            return false;
-          }
-          const synced = await waitForAllowanceSync(txScope, initialRefreshed, params.approval.isSynced);
-          if (!mountedRef.current || scopeKeyRef.current !== txScope || activeTxTokenRef.current !== txToken) {
-            return false;
-          }
-          if (!synced || !params.approval.isSynced(synced)) {
-            setScopePendingTx(txScope, {
-              hash: confirmedApproveHash,
-              action: params.action,
-              kind: "approve",
-              status: "confirmed_syncing",
-              syncDetail: t("tx.syncDetailReader"),
-            });
-            reportActionError(params.action, t("tx.approveSyncPending"), false);
-            return false;
-          }
-          latestSnapshot = synced;
-        }
-
-        activeKind = "action";
-        setBusyKind("action");
-        setBusyStage(params.prepare ? "preparing" : "simulating");
-
-        let preparedData = undefined as TPrepared;
-        if (params.prepare) {
-          preparedData = await withTimeout(
-            params.prepare(latestSnapshot),
-            PREPARE_TIMEOUT_MS,
-            "PREMIUM_PREPARE_TIMEOUT",
-          );
-          if (!mountedRef.current || scopeKeyRef.current !== txScope || activeTxTokenRef.current !== txToken) {
-            return false;
-          }
-        }
-
-        setBusyStage("simulating");
-        const simulation = await withTimeout(
-          params.simulate(preparedData, latestSnapshot),
-          SIMULATE_TIMEOUT_MS,
-          "PREMIUM_SIMULATE_TIMEOUT",
-        );
-        if (!mountedRef.current || scopeKeyRef.current !== txScope || activeTxTokenRef.current !== txToken) {
-          return false;
-        }
-
-        setBusyStage("signing");
-        submittedHash = await sdk.writeContract(simulation.request);
-        setScopePendingTx(txScope, {
-          hash: submittedHash,
-          action: params.action,
-          kind: "action",
-          status: "confirming",
-        });
-
-        if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
-          setBusyStage("confirming");
-        }
-        const receipt = await sdk.waitForTx(submittedHash);
-        if (receipt.status !== "success") {
-          setScopePendingTx(txScope, undefined);
-          if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
-            reportActionError(params.action, t("errors.txReverted"));
-            void loadData();
-          }
-          return false;
-        }
-
-        if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
-          setBusyStage("syncing");
-        }
-        await finalizeConfirmedTx(
-          txScope,
-          submittedHash,
-          params.action,
-          "action",
-          params.successMessageKey,
-          params.onConfirmedReset,
-          latestSnapshot,
-        );
-        return true;
-      } catch (nextError) {
-        if (submittedHash) {
-          // Receipt polling failed or timed out AFTER hash was issued: keep hash for recovery, never resend or claim success
-          setScopePendingTx(txScope, {
-            hash: submittedHash,
-            action: params.action,
-            kind: activeKind,
-            status: "unknown",
-          });
-        } else if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
-          reportActionError(params.action, decodeContractError(nextError));
-        }
-        return false;
-      } finally {
-        if (activeTxTokenRef.current === txToken) {
-          activeTxTokenRef.current = 0;
-          if (mountedRef.current && scopeKeyRef.current === txScope) {
-            setBusyAction(null);
-            setBusyKind(null);
-            setBusyStage(null);
-          }
-        }
-      }
-    },
-    [decodeContractError, finalizeConfirmedTx, loadData, reportActionError, sdk, setScopePendingTx, t, waitForAllowanceSync],
-  );
-
-  async function handleRecheckPendingTx() {
-    if (!pendingTx || activeTxTokenRef.current !== 0) return;
-    const txToken = ++txTokenSeqRef.current;
-    activeTxTokenRef.current = txToken;
-    const txScope = scopeKeyRef.current;
-    const targetTx = pendingTx;
-    setBusyAction("recheck");
+  function begin(action: WriteActionKey | "recheck") {
+    const token = ++txTokenSeqRef.current;
+    activeTxTokenRef.current = token;
+    const generation = activityRef.current;
+    setBusyAction(action);
     setError(null);
     setActionError(null);
+    const current = () => mountedRef.current && scopeKeyRef.current === scopeKey && activeTxTokenRef.current === token;
+    const canSubmit = () => {
+      if (!current() || activityRef.current !== generation) return false;
+      const { sdk: now, market } = live.current;
+      return now.wallet.isConnected && !now.wallet.isWrongNetwork && now.wallet.chainId === context.chainId &&
+        now.wallet.address?.toLowerCase() === context.userAddress?.toLowerCase() &&
+        (action !== "redeem" || isActionAvailableForPhase("dex-listed", market));
+    };
+    return {
+      current, canSubmit,
+      end: () => {
+        if (!current()) return;
+        activeTxTokenRef.current = 0;
+        setBusyAction(null);
+        setBusyKind(null);
+        setBusyStage(null);
+      },
+    };
+  }
 
+  // Only the SDK may request a signature. A slow wallet may still return a
+  // hash after the UI timeout. Save it, but never start a second wallet call.
+  async function submit(
+    tx: PendingTxRecord,
+    request: Parameters<typeof sdk.writeContract>[0],
+  ) {
+    transactions.set(tx.scope + ":" + tx.action, tx);
+    saveTransaction(tx, { status: "signing", unresolved: true });
+    const requestWallet = async () => live.current.sdk.writeContract(request);
+    const sending = requestWallet().then(hash => {
+      if (!/^0x[0-9a-f]{64}$/i.test(hash)) throw new Error("Invalid wallet hash");
+      saveTransaction(tx, { hash, status: tx.status === "submission_unknown" ? "unknown" : "confirming", unresolved: false });
+      return hash;
+    }).catch(err => {
+      const knownFailure = getTxErrorKind(err) !== "unknown" ||
+        (err instanceof Error && err.message.includes("resolved-contract/"));
+      if (knownFailure) saveTransaction(tx);
+      else saveTransaction(tx, { status: "submission_unknown", unresolved: false });
+      throw err;
+    });
     try {
-      const receipt = await sdk.waitForTx(targetTx.hash);
-      if (receipt.status !== "success") {
-        setScopePendingTx(txScope, undefined);
-        if (mountedRef.current && scopeKeyRef.current === txScope && activeTxTokenRef.current === txToken) {
-          setError(t("errors.txReverted"));
-          void loadData();
+      return await withTimeout(sending, WALLET_TIMEOUT_MS, "PREMIUM_WALLET_TIMEOUT");
+    } catch (err) {
+      if (tx.unresolved) saveTransaction(tx, { status: "submission_unknown" });
+      if (tx.status === "submission_unknown") return null;
+      throw err;
+    }
+  }
+
+  async function verifyReceipt(tx: PendingTxRecord, current: () => boolean) {
+    if (!tx.hash) return false;
+    const hash = tx.hash;
+    saveTransaction(tx, { status: "confirming" });
+    if (current()) setBusyStage("confirming");
+    try {
+      // The chain-scoped SDK also exposes the mined block. The legacy Vault
+      // receipt contains only hash and status and cannot fence a stale read.
+      const receipt = await withTimeout(sdk.forChain(context.chainId).waitForTx(hash),
+        RECEIPT_TIMEOUT_MS, "PREMIUM_RECEIPT_TIMEOUT");
+      if (receipt.hash.toLowerCase() !== hash.toLowerCase() || typeof receipt.blockNumber !== "bigint" ||
+          (receipt.status !== "success" && receipt.status !== "reverted")) throw new Error("Invalid receipt");
+      if (receipt.status === "reverted") {
+        saveTransaction(tx, { status: "reverted" });
+        if (current()) {
+          reportActionError(tx.action, t("errors.txReverted"));
+          await loadData();
+          saveTransaction(tx);
         }
+        return false;
+      }
+      saveTransaction(tx, { status: "confirmed_syncing", block: receipt.blockNumber });
+      return true;
+    } catch {
+      saveTransaction(tx, { status: "unknown" });
+      return false;
+    }
+  }
+
+  async function syncConfirmed(tx: PendingTxRecord, operation: ReturnType<typeof begin>, automatic: boolean) {
+    if (!operation.current()) return null;
+    setBusyStage("syncing");
+    // refetch() only signals the host. A receipt is not a Reader snapshot.
+    void live.current.sdk.refetch().catch(() => undefined);
+    // A manual refresh can hit the same cached block as the initial receipt.
+    for (let i = 0; i < 6; i++) {
+      if (i) await new Promise(resolve => setTimeout(resolve, 1500));
+      if (!operation.current()) return null;
+      const fresh = await loadData();
+      if (!operation.current() || !fresh) return null;
+      if (!readerCaughtUp(tx, fresh)) continue;
+      saveTransaction(tx);
+      const message = tx.kind === "action" ? tx.message
+        : automatic && operation.canSubmit() ? "messages.approveSuccess" : "messages.approveRecovered";
+      if (tx.kind === "action" && fresh.isPremiumEnabled && live.current.market !== "dex-listed") setWaitingMarket(true);
+      sdk.notify.success(t(message));
+      return fresh;
+    }
+    return null;
+  }
+
+  async function handleRecheckPendingTx(tx: PendingTxRecord) {
+    if (activeTxTokenRef.current || tx.unresolved || scopeKeyRef.current !== scopeKey ||
+        transactions.get(transactionScope + ":" + tx.action) !== tx) return;
+    const operation = begin("recheck");
+    try {
+      if (tx.status === "submission_unknown" || tx.status === "reverted") {
+        // Explicit acknowledgement only. No replacement is treated as success.
+        const fresh = await loadData();
+        if (fresh && operation.current()) saveTransaction(tx);
         return;
       }
-
-      const msgKey =
-        targetTx.kind === "approve"
-          ? "messages.approveRecovered"
-          : targetTx.action === "stake"
-            ? "messages.stakeSuccess"
-            : targetTx.action === "redeem"
-              ? "messages.redeemSuccess"
-              : targetTx.action === "claimPrincipal"
-                ? "messages.claimPrincipalSuccess"
-                : targetTx.action === "claimDividends"
-                  ? "messages.claimDividendsSuccess"
-                  : targetTx.action === "claimReferral"
-                    ? "messages.claimReferralSuccess"
-                    : "messages.injectSuccess";
-
-      await finalizeConfirmedTx(
-        txScope,
-        targetTx.hash,
-        targetTx.action,
-        targetTx.kind,
-        msgKey,
-        undefined,
-        snapshot ?? undefined,
-      );
-    } catch {
-      setScopePendingTx(txScope, { ...targetTx, status: "unknown" });
-    } finally {
-      if (activeTxTokenRef.current === txToken) {
-        activeTxTokenRef.current = 0;
-        if (mountedRef.current && scopeKeyRef.current === txScope) {
-          setBusyAction(null);
-        }
+      if (tx.status === "unknown" && !await verifyReceipt(tx, operation.current)) return;
+      if (tx.status === "confirmed_syncing") {
+        const fresh = await syncConfirmed(tx, operation, false);
+        if (!fresh || tx.kind !== "action" || !operation.current()) return;
+        if (tx.action === "stake" && parsedStakeAmount === tx.amount) setStakeInput("");
+        if (tx.action === "redeem" && parsedRedeemAmount === tx.amount) setRedeemInput("");
+        if (tx.action === "inject" && tx.target === injectTarget && parsedInjectAmount === tx.amount) setInjectInput("");
       }
+    } finally {
+      operation.end();
+    }
+  }
+
+  async function runSimulatedWrite<TPrepared = undefined>(params: {
+    action: WriteActionKey;
+    successMessageKey: string;
+    preApproveCheck?: (snap: VaultSnapshot) => Promise<void>;
+    approval?: {
+      simulate: () => ReturnType<typeof sdk.simulateContract>;
+      amount: bigint;
+      isSynced: (snap: VaultSnapshot) => boolean;
+    };
+    prepare?: (snap: VaultSnapshot) => Promise<TPrepared>;
+    simulate: (prepared: TPrepared, snap: VaultSnapshot) => ReturnType<typeof sdk.simulateContract>;
+    initialSnapshot: VaultSnapshot;
+    onConfirmedReset?: () => void;
+  }) {
+    const { action, approval } = params;
+    if (baseWriteDisabled || readOnly || usingPreviewData || scopeKeyRef.current !== scopeKey ||
+        activeTxTokenRef.current || [...transactions.values()].some(tx =>
+          tx.scope === transactionScope && tx.status !== "reverted" && conflicts(tx.action, action))) return;
+    const operation = begin(action);
+    const transact = async (kind: PendingTxRecord["kind"], snap: VaultSnapshot,
+      simulate: () => ReturnType<typeof sdk.simulateContract>) => {
+      if (!operation.canSubmit()) return null;
+      setBusyKind(kind);
+      setBusyStage("simulating");
+      const { request, result } = await withTimeout(simulate(), SIMULATE_TIMEOUT_MS, "PREMIUM_SIMULATE_TIMEOUT");
+      if (!operation.canSubmit()) return null;
+      if (kind === "approve" && result !== true) throw new Error("PREMIUM_APPROVE_FAILED");
+      const tx: PendingTxRecord = {
+        scope: transactionScope, action, kind, status: "signing", message: params.successMessageKey,
+        target: injectTarget, amount: kind === "approve" ? approval!.amount
+          : action === "inject" ? parsedInjectAmount : action === "stake" ? parsedStakeAmount : parsedRedeemAmount,
+        before: 0n,
+      };
+      tx.before = effectCounter(tx, snap);
+      setBusyStage("signing");
+      if (!await submit(tx, request)) return null;
+      if (!await verifyReceipt(tx, operation.current)) return null;
+      if (kind === "action" && operation.canSubmit()) params.onConfirmedReset?.();
+      return syncConfirmed(tx, operation, true);
+    };
+    try {
+      setBusyKind(approval ? "approve" : "action");
+      setBusyStage("preparing");
+      let latest = await loadData();
+      if (!latest || !operation.canSubmit()) return;
+      // Preserve the intent the user saw. Never sign against changed assets,
+      // permissions, first-stake binding or a stale wallet snapshot.
+      const validate = (snap: VaultSnapshot) => {
+        if (snap.paused || snap.quoteToken.toLowerCase() !== params.initialSnapshot.quoteToken.toLowerCase() ||
+            snap.quoteDecimals !== params.initialSnapshot.quoteDecimals || snap.tokenDecimals !== tokenDecimals) return false;
+        if (action === "stake") return snap.lockerFeeOk && snap.lockerCreationFee === params.initialSnapshot.lockerCreationFee &&
+          snap.userNativeBalance >= snap.lockerCreationFee && snap.userTokenBalance >= parsedStakeAmount &&
+          snap.config.minStakePrincipal <= parsedStakeAmount && snap.activeTicketCount < activeLimit &&
+          snap.userBindingFinalized === params.initialSnapshot.userBindingFinalized;
+        if (action === "redeem") return snap.isPremiumEnabled && snap.floorBudget > 0n &&
+          snap.userQuotaAvailable >= parsedRedeemAmount && snap.userTokenBalance >= redeemWalletNeeded &&
+          (!useUnclaimedFirst || snap.activeUnclaimedTotal >= totalUnclaimedPrincipal);
+        if (action === "inject") return (injectTarget === "trigger" || isNativeQuote
+          ? snap.userNativeBalance : snap.userQuoteBalance) >= parsedInjectAmount &&
+          (injectTarget !== "referral" || snap.config.referralFundBps > 0) &&
+          (!["buyback", "trigger"].includes(injectTarget) || snap.config.buybackFundBps > 0);
+        if (action === "claimReferral") return snap.userReferralPending > 0n &&
+          (snap.userReferralCanClaimNow || snap.userReferralBuySpend > 0n);
+        const ids = action === "claimPrincipal" ? claimablePrincipalIds : claimableDividendIds;
+        const now = snap.tickets.filter(item => (action === "claimPrincipal" ? item.unclaimedPrincipal : item.dividendPending) > 0n);
+        return now.length === ids.length && now.every(item => ids.includes(item.id));
+      };
+      if (!validate(latest)) throw new Error("PREMIUM_REVIEW");
+      if (approval && !approval.isSynced(latest)) {
+        if (params.preApproveCheck) {
+          await withTimeout(params.preApproveCheck(latest), PREPARE_TIMEOUT_MS, "PREMIUM_PREPARE_TIMEOUT");
+          if (!operation.canSubmit()) return;
+        }
+        latest = await transact("approve", latest, approval.simulate);
+        if (!latest || !operation.canSubmit()) return;
+      }
+      if (!validate(latest) || (action === "stake" && latest.userTokenAllowance < parsedStakeAmount) ||
+          (action === "redeem" && latest.userTokenAllowance < redeemWalletNeeded) ||
+          (action === "inject" && !isNativeQuote && injectTarget !== "trigger" && latest.userQuoteAllowance < parsedInjectAmount)) {
+        throw new Error("PREMIUM_REVIEW");
+      }
+      setBusyKind("action");
+      setBusyStage("preparing");
+      const prepared = params.prepare
+        ? await withTimeout(params.prepare(latest), PREPARE_TIMEOUT_MS, "PREMIUM_PREPARE_TIMEOUT")
+        : undefined as TPrepared;
+      await transact("action", latest, () => params.simulate(prepared, latest));
+    } catch (err) {
+      if (operation.current()) reportActionError(action, decodeContractError(err));
+    } finally {
+      operation.end();
     }
   }
 
@@ -2717,6 +2187,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       reportActionError("stake", t("errors.invalidInviterFormat"), false);
       return;
     }
+    if (readOnly || stakeDisabled) return;
     if (usingPreviewData) {
       sdk.notify.info(t("messages.previewActionNote"));
       return;
@@ -2728,8 +2199,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       successMessageKey: "messages.stakeSuccess",
       approval: stakeNeedsApproval
         ? {
+            amount: parsedStakeAmount,
             simulate: () =>
-              sdk.simulateContract({
+              live.current.sdk.simulateContract({
                 contract: "token",
                 address: context.tokenAddress,
                 abi: erc20Abi,
@@ -2740,11 +2212,12 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           }
         : undefined,
       simulate: (_prepared, latestSnapshot) => {
+        if (!latestSnapshot.lockerFeeOk) throw new Error(t("reader.feeUnknown"));
         const inviterArg: Address =
           referralEnabled && !userIsRootInviter && !latestSnapshot.userBindingFinalized && trimmedInviter
             ? (trimmedInviter as Address)
             : ZERO_ADDRESS;
-        return sdk.simulateContract({
+        return live.current.sdk.simulateContract({
           contract: "vault",
           address: context.vaultAddress,
           abi: premiumVaultAbi,
@@ -2771,12 +2244,13 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       reportActionError("redeem", redeemBlockError, false);
       return;
     }
+    if (readOnly || redeemDisabled) return;
     if (usingPreviewData) {
       sdk.notify.info(t("messages.previewActionNote"));
       return;
     }
 
-    const readerAddress = resolvePremiumReader(context.chainId);
+    const readerAddress = resolvePremiumReader(context);
     if (!readerAddress) {
       reportActionError("redeem", t("reader.failedBody"));
       return;
@@ -2803,19 +2277,15 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         Number(oracleResp.timestamp),
         oracleResp.signature,
       ]);
-      const quotePreview = await sdk.readContract<{ filledAmount: bigint; quoteOut: bigint }>({
-        contract: "PremiumReader",
-        address: readerAddress,
-        abi: premiumReaderAbi,
-        functionName: "quoteRedeemPreview",
-        args: [
-          context.vaultAddress,
-          context.userAddress as Address,
-          idsArg,
-          parsedRedeemAmount,
-          oracleData,
-        ],
-      });
+      if (scopeKeyRef.current !== scopeKey || !mountedRef.current) throw new Error("PREMIUM_REVIEW");
+      const quotePreview = await readPremium(sdk, "quoteRedeemPreview", [
+        context.vaultAddress,
+        context.userAddress as Address,
+        idsArg,
+        parsedRedeemAmount,
+        oracleData,
+      ]).catch(() => { throw new Error("PREMIUM_READER_FAILED"); });
+      if (quotePreview.paused || !quotePreview.premiumEnabled || quotePreview.cooldownRemaining > 0n) throw new Error("PREMIUM_REVIEW");
       if (quotePreview.filledAmount <= 0n || quotePreview.quoteOut <= 0n) {
         throw new Error("PREMIUM_REDEEM_UNFILLABLE");
       }
@@ -2834,8 +2304,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         : undefined,
       approval: redeemNeedsApproval
         ? {
+            amount: redeemWalletNeeded,
             simulate: () =>
-              sdk.simulateContract({
+              live.current.sdk.simulateContract({
                 contract: "token",
                 address: context.tokenAddress,
                 abi: erc20Abi,
@@ -2847,7 +2318,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         : undefined,
       prepare: fetchRedeemQuote,
       simulate: ({ idsArg, oracleData, minQuoteOut }) =>
-        sdk.simulateContract({
+        live.current.sdk.simulateContract({
           contract: "vault",
           address: context.vaultAddress,
           abi: premiumVaultAbi,
@@ -2862,6 +2333,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     setError(null);
     setActionError(null);
     if (claimablePrincipalIds.length === 0) return;
+    if (readOnly) return;
     if (usingPreviewData) {
       sdk.notify.info(t("messages.previewActionNote"));
       return;
@@ -2871,7 +2343,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       initialSnapshot: active,
       successMessageKey: "messages.claimPrincipalSuccess",
       simulate: () =>
-        sdk.simulateContract({
+        live.current.sdk.simulateContract({
           contract: "vault",
           address: context.vaultAddress,
           abi: premiumVaultAbi,
@@ -2885,6 +2357,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     setError(null);
     setActionError(null);
     if (claimableDividendIds.length === 0) return;
+    if (readOnly) return;
     if (usingPreviewData) {
       sdk.notify.info(t("messages.previewActionNote"));
       return;
@@ -2894,7 +2367,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       initialSnapshot: active,
       successMessageKey: "messages.claimDividendsSuccess",
       simulate: () =>
-        sdk.simulateContract({
+        live.current.sdk.simulateContract({
           contract: "vault",
           address: context.vaultAddress,
           abi: premiumVaultAbi,
@@ -2908,6 +2381,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     setError(null);
     setActionError(null);
     if (active.userReferralPending <= 0n || referralClaimBlocked) return;
+    if (readOnly) return;
     if (usingPreviewData) {
       sdk.notify.info(t("messages.previewActionNote"));
       return;
@@ -2917,7 +2391,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       initialSnapshot: active,
       successMessageKey: "messages.claimReferralSuccess",
       simulate: () =>
-        sdk.simulateContract({
+        live.current.sdk.simulateContract({
           contract: "vault",
           address: context.vaultAddress,
           abi: premiumVaultAbi,
@@ -2938,6 +2412,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       reportActionError("inject", injectBlockError, false);
       return;
     }
+    if (readOnly) return;
     if (usingPreviewData) {
       sdk.notify.info(t("messages.previewActionNote"));
       return;
@@ -2959,8 +2434,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       successMessageKey: "messages.injectSuccess",
       approval: injectNeedsApproval
         ? {
+            amount: parsedInjectAmount,
             simulate: () =>
-              sdk.simulateContract({
+              live.current.sdk.simulateContract({
                 contract: "token",
                 address: quoteTokenAddress,
                 abi: erc20Abi,
@@ -2972,7 +2448,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         : undefined,
       simulate: () =>
         injectTarget === "trigger"
-          ? sdk.simulateContract({
+          ? live.current.sdk.simulateContract({
               contract: "vault",
               address: context.vaultAddress,
               abi: premiumVaultAbi,
@@ -2980,7 +2456,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
               args: [],
               value: parsedInjectAmount,
             })
-          : sdk.simulateContract({
+          : live.current.sdk.simulateContract({
               contract: "vault",
               address: context.vaultAddress,
               abi: premiumVaultAbi,
@@ -3011,7 +2487,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
   const renderActionFeedback = (action: WriteActionKey) => {
     const isThisBusy = busyAction === action;
-    const isThisPending = pendingTx !== null && pendingTx.action === action && pendingTx.status === "confirming";
+    const pendingTx = pending.find(tx => tx.action === action && tx.status === "confirming");
     const thisError = actionError?.action === action ? actionError.message : null;
 
     if (isThisBusy && (busyStage === "simulating" || busyStage === "signing")) {
@@ -3029,7 +2505,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       );
     }
 
-    if (isThisPending && pendingTx) {
+    if (pendingTx?.hash) {
       return (
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#818cf8]/35 bg-[#0d1224]/85 px-3 py-2 text-xs text-[#e2e8f0]">
           <span className="flex min-w-0 items-center gap-2">
@@ -3041,8 +2517,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           {context.explorerBaseUrl ? (
             <button
               type="button"
-              onClick={() => sdk.openExplorerTx(pendingTx.hash)}
-              className="shrink-0 font-medium text-[#7dd3fc] underline-offset-2 hover:underline"
+              onClick={() => pendingTx.hash && sdk.openExplorerTx(pendingTx.hash)}
+              className="shrink-0 font-medium text-[#ddd5ff] underline-offset-2 hover:underline"
             >
               {t("tx.viewExplorer")}
             </button>
@@ -3073,64 +2549,64 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             ? t("inject.descReferral")
             : t("inject.descTrigger");
 
-  const unitSuffix = t("labels.unitToken");
-  const tokenDisplayUnit = unitSuffix || tokenSymbol;
+  const tokenDisplayUnit = tokenSymbol;
   const injectUnit = injectTarget === "trigger" ? "BNB" : active.quoteSymbol;
 
-  const poolItems = [
-    {
-      key: "floor",
-      label: t("pools.floor"),
-      ratioPct: active.config.floorFundBps / 100,
-      ratioText: `${formatBpsPercent(active.config.floorFundBps)}%`,
-      metricLabel: t("pools.floorSub"),
-      valueText: formatCompactAmount(active.floorBudget, active.quoteDecimals, 2),
-      fullValueText: formatAmount(active.floorBudget, active.quoteDecimals, 2),
-      unit: active.quoteSymbol,
-      enabled: true,
-      accentText: "text-[#7dd3fc]",
-      fillClass: iridescentBarFill,
-    },
-    {
-      key: "dividend",
-      label: t("pools.dividend"),
-      ratioPct: active.config.dividendFundBps / 100,
-      ratioText: `${formatBpsPercent(active.config.dividendFundBps)}%`,
-      metricLabel: t("pools.dividendSub"),
-      valueText: formatCompactAmount(active.dividendBudget, active.quoteDecimals, 2),
-      fullValueText: formatAmount(active.dividendBudget, active.quoteDecimals, 2),
-      unit: active.quoteSymbol,
-      enabled: true,
-      accentText: "text-[#c4b5fd]",
-      fillClass: iridescentBarFill,
-    },
-    {
-      key: "buyback",
-      label: t("pools.buyback"),
-      ratioPct: buybackEnabled ? active.config.buybackFundBps / 100 : 0,
-      ratioText: buybackEnabled ? `${formatBpsPercent(active.config.buybackFundBps)}%` : t("badges.disabled"),
-      metricLabel: buybackEnabled ? t("pools.buybackSub") : t("pools.buybackOffSub"),
-      valueText: buybackEnabled ? formatCompactAmount(active.buybackBudget, active.quoteDecimals, 2) : "—",
-      fullValueText: buybackEnabled ? formatAmount(active.buybackBudget, active.quoteDecimals, 2) : "—",
-      unit: buybackEnabled ? active.quoteSymbol : "",
-      enabled: buybackEnabled,
-      accentText: buybackEnabled ? "text-[#a5b4fc]" : "text-[#8e90ab]",
-      fillClass: iridescentBarFill,
-    },
-    {
-      key: "referral",
-      label: t("pools.referral"),
-      ratioPct: referralEnabled ? active.config.referralFundBps / 100 : 0,
-      ratioText: referralEnabled ? `${formatBpsPercent(active.config.referralFundBps)}%` : t("badges.disabled"),
-      metricLabel: referralEnabled ? t("pools.referralSub") : t("pools.referralOffSub"),
-      valueText: referralEnabled ? formatCompactAmount(active.referralPool, tokenDecimals, 0) : "—",
-      fullValueText: referralEnabled ? formatAmount(active.referralPool, tokenDecimals, 0) : "—",
-      unit: referralEnabled ? tokenDisplayUnit : "",
-      enabled: referralEnabled,
-      accentText: referralEnabled ? "text-[#e9d5ff]" : "text-[#8e90ab]",
-      fillClass: iridescentBarFill,
-    },
+  const stats = active.stats;
+  const quoteText = (value: bigint) => formatAmount(value, active.quoteDecimals, 6);
+  const tokenText = (value: bigint) => formatAmount(value, tokenDecimals, 4);
+  const prettyCount = (value: bigint) => formatAmount(value, 0, 0);
+  // Only tokens bought by the scheduled buyback go into this total.
+  // Premium redemptions and the invitation pool have independent counters.
+  const bought = stats ? stats.revenue.buybackBurned + stats.revenue.buybackDistributed : null;
+  const overview = [
+    { tone: vaultInk.stake, label: t("vault.staked"), value: stats ? tokenText(stats.totals.locked) : "—", unit: tokenSymbol },
+    { tone: vaultInk.dividend, label: t("vault.paid"), value: stats ? quoteText(stats.totals.dividendPaid) : "—", unit: active.quoteSymbol },
+    { tone: vaultInk.referral, label: t("vault.referralPaid"), value: stats ? tokenText(stats.totals.referralPaid) : "—", unit: tokenSymbol },
+    { tone: vaultInk.buyback, label: t("vault.bought"), value: bought === null ? "—" : tokenText(bought), unit: tokenSymbol },
   ];
+  // Three quote budgets and one project-token inventory. Referral quote is pending conversion.
+  const poolItems = stats ? [
+    {
+      key: "floor", tone: vaultInk.floor, label: t("pools.floor"), bps: active.config.floorFundBps, display: quoteText(active.floorBudget), unit: active.quoteSymbol,
+      rows: [
+        [t("vault.floorIn"), quoteText(stats.revenue.floorAllocated + stats.revenue.injectedFloor), active.quoteSymbol],
+        [t("vault.redeemed"), tokenText(stats.totals.redeemedToken), tokenSymbol],
+        [t("vault.redeemedQuote"), quoteText(stats.totals.redeemedQuote), active.quoteSymbol],
+        [t("vault.sellRate"), `${premiumPct}%`, ""],
+      ],
+    },
+    {
+      key: "dividend", tone: vaultInk.dividend, label: t("pools.dividend"), bps: active.config.dividendFundBps, display: quoteText(active.dividendBudget), unit: active.quoteSymbol,
+      rows: [
+        [t("vault.tickets"), prettyCount(stats.totalTickets), ""],
+        [t("vault.returned"), tokenText(stats.totals.principalClaimed), tokenSymbol],
+        [t("vault.outstanding"), tokenText(stats.totals.locked - stats.totals.principalClaimed), tokenSymbol],
+        [t("vault.allocated"), quoteText(stats.revenue.dividendAllocated + stats.revenue.injectedDividend), active.quoteSymbol],
+        [t("vault.weight"), formatAmount(active.globalWeight, tokenDecimals + 4, 4), tokenSymbol],
+      ],
+    },
+    {
+      key: "buyback", tone: vaultInk.buyback, label: t("vault.buyback"), bps: active.config.buybackFundBps, display: quoteText(active.buybackBudget), unit: active.quoteSymbol,
+      rows: [
+        [t("vault.executions"),prettyCount(stats.revenue.buybackExecutions),""],
+        [t("pools.buybackInterval"),t("labels.seconds", undefined, {sec: active.config.buyIntervalSeconds}),""],
+        [t("vault.trigger"),formatAmount(active.triggerBnbReserve, 18, 8),"BNB"],
+        [t("vault.buybackSpent"), quoteText(stats.revenue.buybackSpent), active.quoteSymbol],
+        [t("vault.burned"), tokenText(stats.revenue.buybackBurned), tokenSymbol],
+        [t("vault.distributed"), tokenText(stats.revenue.buybackDistributed), tokenSymbol],
+      ],
+    },
+    {
+      key: "referral", tone: vaultInk.referral, label: t("pools.referral"), bps: active.config.referralFundBps, display: tokenText(active.referralPool), unit: tokenSymbol,
+      rows: [
+        [t("vault.bindings"), prettyCount(stats.totalBindings), ""],
+        [t("vault.referralSpent"), quoteText(stats.revenue.referralQuoteSpent), active.quoteSymbol],
+        [t("vault.referralBought"), tokenText(stats.revenue.referralTokensBought), tokenSymbol],
+      ],
+    },
+  ] : [];
+
 
   const injectTabs = (
     [
@@ -3142,1073 +2618,912 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     ] as const
   ).filter((tab) => tab.visible);
 
+  const myLocked = active.activeLockedTotal;
+  const balanceText = formatAmount(myLocked, tokenDecimals, 4);
+  const premiumExtra = formatBpsPercent(active.config.premiumExtraBps);
+  const actionSummary = [
+    actionTab === "stake"
+      ? {label: t("silver.locked"), tone: "text-white", value: balanceText.length > 14 ? formatCompactAmount(myLocked, tokenDecimals, 4) : balanceText, full: balanceText, raw: myLocked}
+      : {label: t("kpi.premiumPool"), tone: "text-white", value: quoteText(active.floorBudget), raw: active.floorBudget, pool: true},
+    {label: t("silver.principal"), tone: totalUnclaimedPrincipal > 0n ? vaultInk.stake : vaultInk.label, value: tokenText(totalUnclaimedPrincipal), raw: totalUnclaimedPrincipal},
+    {label: t("redeem.availableQuota"), tone: active.userQuotaAvailable > 0n ? vaultInk.floor : vaultInk.label, value: tokenText(active.userQuotaAvailable), raw: active.userQuotaAvailable, hint: true},
+  ];
+  const operations = [
+    {
+      action: "stake",
+      title: t("silver.stake"),
+      badge: t(context.chainId === 97 ? "panel.minutes" : "panel.days", undefined, { days: active.config.lockDays }),
+      status: t("badges.slotsUsed", undefined, { used: active.activeTicketCount, max: activeLimit }),
+    },
+    {
+      action: "redeem",
+      title: t("silver.sell"),
+      badge: `+${premiumExtra}%`,
+      status: !effectiveDexEnabled ? marketPhaseLabel
+        : cooldownRemainingSec > 0 ? t("badges.cooldownWaiting", undefined, { time: formatCountdown(cooldownRemainingSec) })
+          : context.chainId === 97 ? t("badges.cooldownTest") : t("badges.cooldownReady"),
+    },
+  ] as const;
+  const claimItems = [
+    { action: "claimPrincipal", tone: vaultInk.stake, label: t("silver.principal"), cta: t("account.claimPrincipal"), value: totalUnclaimedPrincipal, decimals: tokenDecimals, unit: tokenSymbol,
+      disabled: claimablePrincipalIds.length === 0, onClaim: handleClaimPrincipal },
+    { action: "claimDividends", tone: vaultInk.dividend, label: t("dividends.claimable"), cta: t("dividends.claimBtn"), value: totalClaimableDividends, decimals: active.quoteDecimals, unit: active.quoteSymbol,
+      disabled: claimableDividendIds.length === 0, onClaim: handleClaimDividends },
+    { action: "claimReferral", tone: vaultInk.referral, label: t("referral.pending"), cta: t("referral.claimBtn"), value: active.userReferralPending, decimals: tokenDecimals, unit: tokenSymbol,
+      disabled: active.userReferralPending <= 0n || referralClaimBlocked, onClaim: handleClaimReferral },
+  ] as const;
+  const [principalClaim, dividendClaim, referralClaim] = claimItems;
+  function metric(label: string, value: string, unit = "", full = value, tone = "text-white", global = false) {
+    if (!hasAccount && !global) {
+      value = full = "—";
+      tone = vaultInk.label;
+    }
+    return (
+      <div className="min-w-0">
+        <dt className="text-[11px] font-medium leading-snug text-[#abb6ce] [@container(min-width:300px)]:text-xs">{label}</dt>
+        <dd title={`${full} ${unit}`} className={`mt-1.5 flex flex-wrap items-baseline gap-x-1 text-[13px] font-semibold leading-tight tabular-nums [@container(min-width:300px)]:text-sm [@container(min-width:400px)]:text-base ${tone}`}>
+          {value}{unit ? <span className="text-[11px] font-medium text-[#b3bfd9]">{unit}</span> : null}
+        </dd>
+      </div>
+    );
+  }
+  function renderClaimButton(item: (typeof claimItems)[number]) {
+    const full = hasAccount ? formatAmount(item.value, item.decimals, item.decimals) : "—";
+    return (
+      <button type="button" aria-label={`${item.cta} · ${full} ${item.unit}`}
+        disabled={baseWriteDisabled || blocked(item.action) || item.disabled} onClick={() => void item.onClaim()}
+        className={item.action === "claimPrincipal"
+          ? `${actionButton} min-h-10 max-w-[48%] shrink-0 rounded-xl px-3 text-[13px] [@container(min-width:450px)]:px-4`
+          : `${claimButton} ${item.action === "claimDividends"
+            ? "border-[#70e7ba]/35 bg-[#70e7ba]/10 text-[#8af1cc] hover:bg-[#70e7ba]/20"
+            : "border-[#d1adff]/35 bg-[#d1adff]/10 text-[#debeff] hover:bg-[#d1adff]/20"}`}>
+        {busyAction === item.action ? (
+          <><RefreshCw className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />{getBusyButtonLabel(item.action)}</>
+        ) : (
+          <>{item.cta}<ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true"/></>
+        )}
+      </button>
+    );
+  }
+  function renderClaim(item: (typeof claimItems)[number]) {
+    const pretty = hasAccount ? formatAmount(item.value, item.decimals, 6) : "—";
+    const full = hasAccount ? formatAmount(item.value, item.decimals, item.decimals) : "—";
+    return (
+      <div key={item.action} className="mt-3 min-w-0 rounded-lg border border-white/15 bg-[#050816]/50 p-3 [@container(min-width:450px)]:px-4">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h4 className="mb-1 text-xs font-medium text-[#bdc9e2]">{item.label}</h4>
+            <p className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 tabular-nums" title={`${full} ${item.unit}`}>
+              <strong className={`text-xl font-semibold leading-snug tracking-tight [@container(min-width:450px)]:text-[23px] ${item.value > 0n ? item.tone : vaultInk.label}`}>{pretty}</strong>
+              <span className="text-xs font-medium text-[#b3bfd9]">{item.unit}</span>
+            </p>
+          </div>
+          {renderClaimButton(item)}
+        </div>
+        {renderActionFeedback(item.action)}
+        {item.action === "claimReferral" && (referralClaimBlocked || active.userReferralIsPartial) ? (
+          <p className="mt-2 text-xs leading-5 text-amber-200">
+            {referralClaimBlocked ? t("referral.poolEmptyHint") : t("silver.nowClaim", undefined, {
+              amount: formatAmount(active.userReferralClaimableNow, tokenDecimals, 6), symbol: tokenSymbol,
+            })}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+  const { offset, total, limit, hasMore, nextOffset } = active.ticketPageMeta;
+  const filters = [
+    { key: "all", label: t("tickets.all"), count: active.totalTicketCount },
+    { key: "open", label: t("tickets.statusActive"), count: active.activeTicketCount },
+    { key: "settled", label: t("tickets.statusSettled"), count: active.totalTicketCount - active.activeTicketCount },
+  ] as const;
+  const pageSize = limit || TICKETS_PAGE_SIZE;
+  const pageNumber = Math.floor(offset / pageSize) + 1;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const pageBusy = loadingPage || busyAction !== null;
   return (
-    <article className="relative isolate w-full min-w-0 overflow-hidden rounded-2xl border border-white/[0.14] bg-[#050816] p-4 font-sans text-[#f1f5f9] shadow-[0_24px_64px_rgba(0,0,0,0.68)] sm:p-6 lg:px-8 lg:py-6">
-      <div className="mx-auto w-full max-w-[1360px] space-y-4 lg:space-y-5">
-        {/* 1. Compact Header + Inline Status Pill + Unified Crystal Telemetry Bar */}
-        <header className="min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-2.5">
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#c4b5fd]/40 bg-[linear-gradient(150deg,rgba(139,92,246,0.34)_0%,rgba(14,16,34,0.75)_100%)] text-[#e9d5ff] shadow-[0_0_18px_rgba(139,92,246,0.28)]">
-                <Lock className="h-4 w-4" aria-hidden="true" />
-              </span>
-              <h2 className="min-w-0 text-base font-semibold leading-tight tracking-tight text-white [text-shadow:0_2px_12px_rgba(3,6,18,0.85)] sm:text-lg lg:text-xl [overflow-wrap:anywhere]">
-                {tokenSymbol} {t("title")}
-              </h2>
-              <div
-                className={
-                  riskTone === "danger"
-                    ? "[&>span]:rounded-md [&>span]:px-2 [&>span]:py-1 [&>span]:text-xs [&>span]:shadow-[0_0_16px_rgba(255,74,85,0.28)]"
-                    : "[&>span]:rounded-md [&>span]:px-2 [&>span]:py-1 [&>span]:text-xs"
-                }
-              >
-                <StatusBadge tone={riskTone}>{riskLabel}</StatusBadge>
+    <article className="relative isolate w-full min-w-0 overflow-hidden rounded-2xl [container-type:inline-size] border border-white/15 bg-[#080917] p-3 font-sans text-[#f4f3fc] shadow-[0_24px_60px_#00000040] [overflow-wrap:anywhere] min-[380px]:p-4 sm:p-6 lg:px-6 lg:pb-7 lg:pt-5 2xl:px-8 [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#ded6ff]">
+      <div className="mx-auto w-full max-w-[1440px] [&_dt]:[text-shadow:0_1px_10px_#060716a6] [&_dd]:[text-shadow:0_1px_12px_#060716c7]">
+      <header className="relative z-10 min-w-0">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <span className="hidden h-8 w-8 shrink-0 sm:block"><SilverMark /></span>
+          <h2 className={`${waveCaption} text-[17px] font-semibold leading-tight tracking-tight text-white sm:text-lg lg:text-xl`}>{t("title")}</h2>
+          <StatusBadge tone={riskTone}>{riskLabel}</StatusBadge>
+          <div className="order-last flex w-full flex-wrap items-center gap-2 sm:order-none sm:w-auto sm:pl-1.5">
+            <span className={`${waveCaption} inline-flex items-center gap-2 text-xs font-medium sm:text-[13px] ${effectiveDexEnabled ? "text-[#88efc9]" : "text-amber-200"}`}>
+              <span className={effectiveDexEnabled
+                ? "h-1.5 w-1.5 rounded-full bg-[#94eac9] shadow-[0_0_10px_#87ecbe]"
+                : "h-1.5 w-1.5 rounded-full bg-amber-300"} aria-hidden="true" />
+              {hasRealSnapshot ? marketPhaseLabel : "—"}
+            </span>
+            {active.paused ? <StatusBadge tone="danger">{t("badges.paused")}</StatusBadge> : null}
+          </div>
+          <div className={`${waveCaption} ml-auto flex items-center gap-1`}>
+                <button type="button" disabled={!hasRealSnapshot} aria-label={t("silver.rules")} title={t("silver.rules")} aria-expanded={help === "rules"}
+                  onClick={() => setHelp(help === "rules" ? null : "rules")}
+                  className="inline-flex h-10 min-w-10 items-center justify-center gap-2 rounded-full text-sm text-[#f4f4ff] hover:bg-white/10 hover:text-white sm:px-3">
+                  <BookOpen className="h-4 w-4" aria-hidden="true" /><span className="hidden sm:inline">{t("silver.rules")}</span>
+                </button>
+                <button type="button" aria-label={playing ? t("silver.pause") : t("silver.play")} title={playing ? t("silver.pause") : t("silver.play")}
+                  onClick={() => setPlaying(!playing)} className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-white/[0.07] hover:border-white/60 hover:bg-white/10">
+                  <span ref={motionPreference} aria-hidden="true" className="pointer-events-none absolute h-px w-px opacity-0 motion-reduce:w-0" />
+                  {playing ? <Pause className="h-4 w-4 fill-current" aria-hidden="true" /> : <Play className="h-4 w-4 fill-current" aria-hidden="true" />}
+                </button>
               </div>
-              <StatusBadge tone={effectiveDexEnabled ? "success" : "warning"}>{marketPhaseLabel}</StatusBadge>
-              {active.paused ? <StatusBadge tone="danger">{t("badges.paused")}</StatusBadge> : null}
             </div>
+          {writesBlockedReason && (readOnly || !sdk.wallet.isWrongNetwork) && hasRealSnapshot ? (
+            <div className="mt-2 text-sm text-amber-200">{writesBlockedReason}</div>
+          ) : null}
 
-            {writesBlockedReason && !sdk.wallet.isWrongNetwork ? (
-              <div className="inline-flex max-w-full items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-950/40 px-3 py-1.5 text-xs font-medium text-amber-200 backdrop-blur-[3px]">
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300 shadow-[0_0_8px_#fcd34d]" />
-                <span className="truncate">{writesBlockedReason}</span>
+            {riskLevel === null ? (
+              <Alert tone="danger" className="mt-2.5 max-w-fit items-center gap-2 px-2.5 py-1.5 text-xs leading-4 backdrop-blur-md">
+                {t("notices.riskMissing")}
+              </Alert>
+            ) : null}
+
+            {writesBlockedReason && !readOnly && sdk.wallet.isWrongNetwork ? (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <Alert tone="warning" className="text-xs leading-5 backdrop-blur-md">
+                    {writesBlockedReason}
+                  </Alert>
+                </div>
+                <button
+                  type="button"
+                  disabled={sdk.wallet.isSwitchingChain || switching}
+                  onClick={async () => {
+                    if (switchBusyRef.current) return;
+                    switchBusyRef.current = true;
+                    const attempt = ++switchRef.current;
+                    setSwitching(true);
+                    setError(null);
+                    try {
+                      await withTimeout(sdk.wallet.switchChain(), WALLET_TIMEOUT_MS, "PREMIUM_PREPARE_TIMEOUT");
+                    } catch (err) {
+                      if (mountedRef.current && attempt === switchRef.current) setError(decodeContractError(err));
+                    } finally {
+                      if (mountedRef.current && attempt === switchRef.current) {
+                        switchBusyRef.current = false;
+                        setSwitching(false);
+                      }
+                    }
+                  }}
+                  className={quietGlassBtn}
+                >
+                  {t("actions.switchNetwork")}
+                </button>
               </div>
             ) : null}
-          </div>
 
-          {riskLevel === null ? (
-            <Alert tone="danger" className="mt-2.5 max-w-fit items-center gap-2 px-2.5 py-1.5 text-xs leading-4 backdrop-blur-md">
-              {t("notices.riskMissing")}
-            </Alert>
-          ) : null}
-
-          {writesBlockedReason && sdk.wallet.isWrongNetwork ? (
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                <Alert tone="warning" className="text-xs leading-5 backdrop-blur-md">
-                  {writesBlockedReason}
-                </Alert>
-              </div>
-              <button
-                type="button"
-                disabled={sdk.wallet.isSwitchingChain}
-                onClick={() =>
-                  void sdk.wallet.switchChain().catch((nextError) => setError(decodeContractError(nextError)))
-                }
-                className={quietGlassBtn}
-              >
-                {t("actions.switchNetwork")}
-              </button>
-            </div>
-          ) : null}
-
-          {readError ? (
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-400/40 bg-rose-950/35 px-3.5 py-2.5 text-xs text-rose-100 backdrop-blur-md">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="font-semibold text-rose-200">{t("reader.failedTitle")}</div>
-                <div className="text-rose-100/85">{readError}</div>
-              </div>
-              <button
-                type="button"
-                disabled={loadingReader}
-                onClick={() => void loadData()}
-                className={quietGlassBtn}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loadingReader ? "animate-spin" : ""}`} aria-hidden="true" />
-                {t("reader.retryBtn")}
-              </button>
-            </div>
-          ) : null}
-
-          {!usingPreviewData && !readError && loadingReader && !snapshot ? (
-            <Alert tone="info" className="mt-2.5 text-xs leading-5 backdrop-blur-md">
-              {t("reader.loading")}
-            </Alert>
-          ) : null}
-
-          {pendingTx ? (
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#818cf8]/40 bg-[#0d1224]/75 px-3.5 py-2.5 text-xs text-[#e2e8f0] backdrop-blur-md">
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="font-medium leading-5">
-                  {pendingTx.status === "confirming"
-                    ? t("tx.confirming")
-                    : pendingTx.status === "unknown"
-                      ? t("tx.unknownReceipt")
-                      : t("tx.confirmedSyncing", undefined, {
-                          detail: pendingTx.syncDetail || t("tx.syncDetailReader"),
-                        })}
+            {readError ? (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-400/40 bg-rose-950/35 px-3.5 py-2.5 text-xs text-rose-100 backdrop-blur-md">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="font-semibold text-rose-200">{t("reader.failedTitle")}</div>
+                  <div className="text-rose-100/85">{readError} {snapshot ? t("reader.stale") : null}</div>
                 </div>
-                <div className="font-mono text-[11px] text-[#94a3b8]">
-                  {pendingTx.hash.slice(0, 12)}...{pendingTx.hash.slice(-10)}
+                <button
+                  type="button"
+                  disabled={loadingReader}
+                  onClick={() => void loadData()}
+                  className={quietGlassBtn}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingReader ? "animate-spin" : ""}`} aria-hidden="true" />
+                  {t("reader.retryBtn")}
+                </button>
+              </div>
+            ) : null}
+
+            {!readError && !snapshot ? (
+              <Alert tone="info" className="mt-2.5 text-xs leading-5 backdrop-blur-md">
+                {t("reader.loading")}
+              </Alert>
+            ) : null}
+
+            {waitingMarket && active.isPremiumEnabled && !dexAvailable ? (
+              <div role="status" className="mt-2 text-sm text-amber-200">{t("tx.marketPending")}</div>
+            ) : null}
+            {pending.map(tx => {
+              if (tx.status === "signing" && busyAction === tx.action) return null;
+              const signing = tx.status === "signing" || tx.status === "submission_unknown";
+              const label = tx.kind === "approve" ? t("tx.approval")
+                : tx.action === "inject" ? t("inject.title")
+                : tx.action === "stake" ? t("silver.stake") : tx.action === "redeem" ? t("silver.sell")
+                : claimItems.find(item => item.action === tx.action)?.cta;
+              const detail = tx.kind === "approve" ? t("tx.allowance")
+                : tx.action === "inject" ? t("tx.pool") : t("tx.syncDetailReader");
+              const status = signing ? t("tx.walletUnknown") : tx.status === "reverted" ? t("errors.txReverted")
+                : tx.status === "confirming" ? t("tx.confirming") : tx.status === "unknown" ? t("tx.unknownReceipt")
+                : t("tx.confirmedSyncing", undefined, {detail});
+              return (
+                <div key={tx.action} role="status" className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#818cf8]/40 bg-[#0d1224]/75 px-3.5 py-2.5 text-xs text-[#e2e8f0]">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="font-medium leading-5">{label} · {status}</div>
+                    {tx.hash ? <div className="select-all break-all font-mono text-[11px] text-[#c2cee6]">{tx.hash}</div> : null}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {tx.hash && context.explorerBaseUrl ? (
+                      <button type="button" className={quietGlassBtn} onClick={() => tx.hash && sdk.openExplorerTx(tx.hash)}>
+                        {t("tx.viewExplorer")}
+                      </button>
+                    ) : null}
+                    {tx.status !== "confirming" && !tx.unresolved ? (
+                      <button type="button" className={quietGlassBtn} disabled={busyAction !== null || loadingReader}
+                        onClick={() => void handleRecheckPendingTx(tx)}>
+                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true"/>
+                        {signing ? t("tx.walletChecked") : tx.status === "unknown" ? t("tx.recheckBtn") : t("tx.syncRefreshBtn")}
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                {context.explorerBaseUrl ? (
-                  <button
-                    type="button"
-                    onClick={() => sdk.openExplorerTx(pendingTx.hash)}
-                    className={quietGlassBtn}
-                  >
-                    {t("tx.viewExplorer")}
-                  </button>
-                ) : null}
-                {pendingTx.status === "unknown" ? (
-                  <button
-                    type="button"
-                    disabled={busyAction !== null}
-                    onClick={() => void handleRecheckPendingTx()}
-                    className={quietGlassBtn}
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${busyAction === "recheck" ? "animate-spin" : ""}`} aria-hidden="true" />
-                    {t("tx.recheckBtn")}
-                  </button>
-                ) : null}
-                {pendingTx.status === "confirmed_syncing" ? (
-                  <button
-                    type="button"
-                    disabled={loadingReader}
-                    onClick={() => {
-                      void sdk.refetch();
-                      void loadData().then((snap) => {
-                        if (snap && !(snap.isPremiumEnabled && marketPhase === "internal-market")) {
-                          setScopePendingTx(scopeKeyRef.current, undefined);
-                        }
-                      });
-                    }}
-                    className={quietGlassBtn}
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${loadingReader ? "animate-spin" : ""}`} aria-hidden="true" />
-                    {t("tx.syncRefreshBtn")}
-                  </button>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
+              );
+            })}
 
-          {error ? (
-            <Alert tone="danger" className="mt-2.5 text-xs leading-5 backdrop-blur-md">
-              {error}
-            </Alert>
-          ) : null}
+            {error ? (
+              <Alert tone="danger" className="mt-2.5 text-xs leading-5 backdrop-blur-md">
+                {error}
+              </Alert>
+            ) : null}
 
-          {/* Top KPI Telemetry Cards (Widescreen 4-column translucent crystal cards with smooth 360° orbiting border light) */}
-          <section aria-label={t("title")} className="mt-3.5 lg:mt-4">
-            <dl
-              className={`grid gap-3 ${
-                referralEnabled
-                  ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
-                  : "grid-cols-1 sm:grid-cols-3"
-              }`}
-            >
-              <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.15] bg-[#070b18]/50 px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.13),0_12px_32px_rgba(2,5,16,0.5)] backdrop-blur-[3px] lg:px-5">
-                <TopLaserBeam color="#38bdf8" glowColor="rgba(56, 189, 248, 0.55)" delayMs={0} durationMs={22000} />
-                <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#dce2f7]">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#67e8f9] shadow-[0_0_8px_#67e8f9]" />
-                  <span className="truncate">{t("kpi.premiumPool")}</span>
-                </dt>
-                <dd
-                  className="mt-2 flex min-w-0 flex-nowrap items-baseline gap-1.5 tabular-nums"
-                  title={`${formatAmount(active.floorBudget, active.quoteDecimals, 4)} ${active.quoteSymbol}`}
-                >
-                  <span className="min-w-0 truncate whitespace-nowrap text-lg font-semibold leading-none tracking-tight text-white sm:text-xl xl:text-2xl">
-                    {formatCompactAmount(active.floorBudget, active.quoteDecimals, 2)}
-                  </span>
-                  <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#7dd3fc]">{active.quoteSymbol}</span>
-                </dd>
-              </div>
-
-              <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.15] bg-[#070b18]/50 px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.13),0_12px_32px_rgba(2,5,16,0.5)] backdrop-blur-[3px] lg:px-5">
-                <TopLaserBeam color="#a78bfa" glowColor="rgba(167, 139, 250, 0.55)" delayMs={-5500} durationMs={22000} />
-                <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#dce2f7]">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#a78bfa] shadow-[0_0_8px_#a78bfa]" />
-                  <span className="truncate">{t("kpi.globalLocked")}</span>
-                </dt>
-                <dd
-                  className="mt-2 flex min-w-0 flex-nowrap items-baseline gap-1.5 tabular-nums"
-                  title={`${formatAmount(active.globalWeight / BPS_DENOM, tokenDecimals, 0)} ${tokenDisplayUnit}`}
-                >
-                  <span className="min-w-0 truncate whitespace-nowrap text-lg font-semibold leading-none tracking-tight text-white sm:text-xl xl:text-2xl">
-                    {formatCompactAmount(active.globalWeight / BPS_DENOM, tokenDecimals, 0)}
-                  </span>
-                  <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#c4b5fd]">{tokenDisplayUnit}</span>
-                </dd>
-              </div>
-
-              <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.15] bg-[#070b18]/50 px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.13),0_12px_32px_rgba(2,5,16,0.5)] backdrop-blur-[3px] lg:px-5">
-                <TopLaserBeam color="#818cf8" glowColor="rgba(129, 140, 248, 0.55)" delayMs={-11000} durationMs={22000} />
-                <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#dce2f7]">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#818cf8] shadow-[0_0_8px_#818cf8]" />
-                  <span className="truncate">{t("kpi.totalDividend")}</span>
-                </dt>
-                <dd
-                  className="mt-2 flex min-w-0 flex-nowrap items-baseline gap-1.5 tabular-nums"
-                  title={`${formatAmount(active.totalDividendAllocated, active.quoteDecimals, 4)} ${active.quoteSymbol}`}
-                >
-                  <span className="min-w-0 truncate whitespace-nowrap text-lg font-semibold leading-none tracking-tight text-white sm:text-xl xl:text-2xl">
-                    {formatCompactAmount(active.totalDividendAllocated, active.quoteDecimals, 2)}
-                  </span>
-                  <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#a5b4fc]">{active.quoteSymbol}</span>
-                </dd>
-              </div>
-
-              {referralEnabled ? (
-                <div className="relative min-w-0 overflow-hidden rounded-xl border border-white/[0.15] bg-[#070b18]/50 px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.13),0_12px_32px_rgba(2,5,16,0.5)] backdrop-blur-[3px] lg:px-5">
-                  <TopLaserBeam color="#e879f9" glowColor="rgba(232, 121, 249, 0.55)" delayMs={-16500} durationMs={22000} />
-                  <dt className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#dce2f7]">
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#e879f9] shadow-[0_0_8px_#e879f9]" />
-                    <span className="truncate">{t("kpi.totalReferralPaid")}</span>
-                  </dt>
-                  <dd
-                    className="mt-2 flex min-w-0 flex-nowrap items-baseline gap-1.5 tabular-nums"
-                    title={`${formatAmount(active.totalReferralPaid, tokenDecimals, 0)} ${tokenDisplayUnit}`}
-                  >
-                    <span className="min-w-0 truncate whitespace-nowrap text-lg font-semibold leading-none tracking-tight text-white sm:text-xl xl:text-2xl">
-                      {formatCompactAmount(active.totalReferralPaid, tokenDecimals, 0)}
-                    </span>
-                    <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#f0abfc]">{tokenDisplayUnit}</span>
-                  </dd>
-                </div>
-              ) : null}
-            </dl>
-          </section>
         </header>
-
-        {/* 2. Pool Allocation & Running Status (Compact 4-column bar with integrated Buyback Countdown) */}
-        <section aria-label={t("pools.title")} className="min-w-0 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <h3 className={sectionTitle}>{t("pools.title")}</h3>
-            {buybackEnabled ? (
-              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-white/[0.14] bg-[#070b18]/52 px-3 py-1.5 text-xs backdrop-blur-[3px]">
-                <span className="whitespace-nowrap text-[#b6bdd9]">
-                  {t("pools.buybackInterval")}{" "}
-                  <strong className="font-semibold tabular-nums text-white">
-                    {t("labels.seconds", undefined, { sec: active.config.buyIntervalSeconds })}
-                  </strong>
-                </span>
-                <span className="hidden h-3 w-px bg-white/[0.14] sm:inline-block" aria-hidden="true" />
-                <span className="whitespace-nowrap text-[#b6bdd9]">
-                  {t("pools.nextBuyback")}{" "}
-                  <strong className="font-semibold tracking-wider tabular-nums text-[#7dd3fc]">
-                    {formatCountdown(buybackCountdownSec)}
-                  </strong>
-                </span>
-                <div className={`hidden h-1.5 w-24 sm:block ${barTrack}`} aria-hidden="true">
-                  <div className={iridescentBarFill} style={{ width: `${Math.max(4, buybackProgressPct)}%` }} />
-                </div>
-              </div>
-            ) : null}
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {poolItems.map((pool) => (
-              <div key={pool.key} className={`${glassPanel} flex flex-col justify-between px-4 py-3`}>
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="min-w-0 truncate text-xs font-medium text-[#e4e7fa]">{pool.label}</span>
-                  <span className={`shrink-0 text-xs font-semibold tabular-nums ${pool.accentText}`}>{pool.ratioText}</span>
-                </div>
-                <div className={`mt-2 h-1.5 ${barTrack}`} aria-hidden="true">
-                  {pool.enabled && pool.ratioPct > 0 ? (
-                    <div className={pool.fillClass} style={{ width: `${Math.min(100, pool.ratioPct)}%` }} />
-                  ) : null}
-                </div>
-                <p
-                  className="mt-2 flex min-w-0 flex-nowrap items-baseline justify-between gap-2 tabular-nums"
-                  title={pool.unit ? `${pool.fullValueText} ${pool.unit}` : pool.fullValueText}
-                >
-                  <span className="min-w-0 truncate text-[11px] font-medium text-[#a9b1cf]">{pool.metricLabel}</span>
-                  <span className="flex shrink-0 flex-nowrap items-baseline gap-1 whitespace-nowrap">
-                    <span className="text-base font-semibold leading-tight tracking-tight text-white">
-                      {pool.valueText}
-                    </span>
-                    {pool.unit ? <span className="shrink-0 text-[11px] font-medium text-[#cbd2eb]">{pool.unit}</span> : null}
+        {help === "rules" && hasRealSnapshot ? (
+          <section className="mt-3 space-y-2 rounded-xl border border-white/15 bg-[#191725] px-4 py-4 text-sm leading-6 text-[#d9d5ea] sm:px-7 lg:px-11">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className={sectionTitle}>{t("silver.rules")}</h3>
+              <button type="button" className={quietGlassBtn} onClick={() => setHelp(null)}>{t("actions.close")} <X className="h-4 w-4" aria-hidden="true" /></button>
+            </div>
+            <p>{t("silver.ruleLock", undefined, {days: active.config.lockDays})} {context.chainId === 97 ? t("stake.firstReleaseTest") : t("stake.firstReleaseVal")}</p>
+            <p>{t("silver.ruleShare")} {t("stake.weightVal")}</p>
+            <p>{t("silver.quotaHelp")} {t("silver.ruleSale")}</p>
+            <div className="flex flex-wrap gap-x-6 gap-y-1 text-[#edeaff]">
+              <span className={vaultInk.floor}>{t("silver.sellRate")} +{premiumExtra}%</span>
+              <span>{context.chainId === 97 ? t("badges.cooldownTest") : t("badges.cooldownReady")}</span>
+              <span>{t("stake.lockerFeeLabel")} {active.lockerFeeOk ? formatAmount(active.lockerCreationFee, 18, 8) : "—"} BNB</span>
+            </div>
+          </section>
+        ) : null}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden bg-[#080913]">
+        <div className="absolute inset-y-0 -left-[26%] w-[152%] sm:-left-[5%] sm:w-[110%]">
+          <SilverCanvas playing={playing} />
+        </div>
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_0%_7%,#3e528648,transparent_54%),radial-gradient(ellipse_at_92%_90%,#51488f60,transparent_60%),linear-gradient(180deg,#05061540,transparent_27%,#08091a26)]" />
+      </div>
+      {hasRealSnapshot ? <>
+      <section data-section="vault" aria-label={t("vault.details")} className="mt-3 min-w-0 md:mt-4">
+        <h3 className="sr-only">{t("vault.details")}</h3>
+        <dl className={quadGrid}>
+          {overview.map(({label,value,unit,tone}) => (
+            <div key={label} className={`${glassCard} flex flex-col justify-start max-md:bg-[#080b1b]/30 px-2.5 py-3 [container-type:inline-size] min-[380px]:px-3 md:py-3.5 lg:px-4 lg:py-4 xl:px-5`}>
+              <dt className="text-xs font-medium text-[#c0cce3] lg:text-[13px]">{label}</dt>
+              <dd className="mt-2 flex min-w-0 flex-wrap items-baseline gap-x-1 gap-y-1 tabular-nums sm:gap-x-1.5">
+                <strong className={`text-[clamp(16px,calc(17cqi_-_6px),31px)] font-semibold leading-none tracking-[-0.035em] ${stats ? tone : vaultInk.label}`}>{value}</strong>
+                {stats ? <span className="text-[11px] font-medium text-[#b3bfd9] max-[365px]:basis-full sm:text-xs xl:text-sm">{unit}</span> : null}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {stats ? (
+          <div className="mt-4 min-w-0 lg:mt-5">
+            <h3 className={`${sectionHeading} ${waveCaption} mb-2.5 w-fit`}>{t("panel.poolSplit")}</h3>
+            <div className={quadGrid}>
+              {poolItems.map((pool,idx) => (
+                <button key={pool.key} type="button" aria-expanded={poolFocus === idx}
+                  onClick={() => setPoolFocus(poolFocus === idx ? -1 : idx)}
+                  className={`${glassCard} group flex w-full flex-col max-md:bg-[#080b1b]/30 justify-between gap-2.5 px-2.5 py-3 text-left transition-colors hover:border-white/55 aria-expanded:border-white/70 sm:px-3.5 lg:px-4`}>
+                  <span className="flex w-full flex-wrap items-baseline justify-between gap-x-1 text-[12px] font-medium text-[#ebedf8] lg:text-[13px]">
+                    <span>{pool.label}</span>
+                    <span className={`font-semibold tabular-nums ${pool.tone}`}>{formatBpsPercent(pool.bps)}%</span>
                   </span>
-                </p>
-              </div>
+                  <span className={`h-1.5 ${railTrack}`} aria-hidden="true">
+                    <span className={`${railLight} ${pool.tone}`} style={{width: `${pool.bps/100}%`}} />
+                  </span>
+                  <span className="flex w-full min-w-0 items-center gap-1">
+                    <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-[11px] font-medium leading-tight text-[#b3bfd9]">
+                      <span className="sr-only lg:not-sr-only">{t("panel.balance")}</span>
+                      <strong className="text-[14px] font-semibold tracking-tight text-white tabular-nums min-[380px]:text-[17px] sm:text-lg lg:text-xl">{pool.display}</strong>
+                      <span>{pool.unit}</span>
+                    </span>
+                    <ChevronDown className={`ml-auto h-3.5 w-3.5 shrink-0 text-[#d2d7ec] transition-transform group-hover:text-white ${poolFocus === idx ? "rotate-180" : ""}`} aria-hidden="true"/>
+                  </span>
+                </button>
+              ))}
+            </div>
+            {poolItems.map((pool,idx) => poolFocus === idx ? (
+              <section key={pool.key} aria-label={pool.label} className={`${glassCard} mt-3 bg-[#090c19]/65 p-3 sm:p-4`}>
+                <div className="mb-3 flex items-center justify-between gap-2 text-sm font-semibold text-white">
+                  <h4 className={pool.tone}>{pool.label} · {t("panel.ledger")}</h4>
+                  <button type="button" aria-label={t("actions.close")} onClick={()=>setPoolFocus(-1)} className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/10"><X className="h-4 w-4" aria-hidden="true" /></button>
+                </div>
+                <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:flex lg:flex-wrap lg:gap-x-8">
+                  {pool.rows.map(([label,amount,unit]) => (
+                    <div key={label} className="min-w-0">
+                      <dt className="text-xs text-[#abb6ce]">{label}</dt>
+                      <dd className="mt-1 text-[13px] font-semibold tabular-nums text-white sm:text-sm">{amount} <span className={vaultInk.unit}>{unit}</span></dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ) : null)}
+          </div>
+        ) : null}
+      </section>
+
+      <div className="mt-4 grid min-w-0 grid-cols-1 items-start gap-4 lg:mt-5 [@container(min-width:960px)]:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] [@container(min-width:960px)]:gap-5">
+        <section data-section="actions" aria-label={t("panel.actions")}
+          className={`${glassCard} flex min-w-0 flex-col overflow-hidden bg-[#090b1c]/50 [container-type:inline-size]`}>
+          <div role="tablist" aria-label={t("panel.actions")}
+            className="grid min-w-0 grid-cols-2 border-b border-white/15 bg-[#0b0e20]/75">
+            {operations.map(({ action, title, badge }) => (
+              <button type="button" key={action} id={`${injectId}-action-${action}`}
+                ref={node => { actionTabRefs.current[action] = node; }}
+                role="tab" aria-label={title} aria-selected={actionTab === action} aria-controls={`${injectId}-panel-${action}`}
+                tabIndex={actionTab === action ? 0 : -1}
+                onClick={() => { if (action !== actionTab && busyAction === actionTab) activityRef.current += 1; setActionTab(action); setHelp(null); }}
+                onKeyDown={event => {
+                  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                  event.preventDefault();
+                  const next = event.key === "Home" ? "stake" : event.key === "End" ? "redeem"
+                    : action === "stake" ? "redeem" : "stake";
+                  if (next !== actionTab && busyAction === actionTab) activityRef.current += 1;
+                  setActionTab(next);
+                  setHelp(null);
+                  actionTabRefs.current[next]?.focus();
+                }}
+                className={`min-h-12 min-w-0 px-1.5 py-2 text-sm font-semibold text-[#b3bfd9] sm:min-h-[54px] sm:py-3 transition-colors hover:bg-white/[0.08] focus-visible:-outline-offset-4 aria-selected:text-white sm:text-base ${action === "stake"
+                  ? "aria-selected:bg-[linear-gradient(180deg,#86d4ff08,#86d4ff24)] aria-selected:shadow-[inset_0_-2px_#86d4ff]"
+                  : "aria-selected:bg-[linear-gradient(180deg,#ffd18b08,#ffd18b20)] aria-selected:shadow-[inset_0_-2px_#ffd18b]"}`}>
+                <span className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
+                  {title}
+                  <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums sm:text-xs ${action === "stake" ? "bg-[#86d4ff]/10 text-[#86d4ff]" : "bg-[#ffd18b]/10 text-[#ffd18b]"}`}>{badge}</span>
+                </span>
+              </button>
             ))}
           </div>
-        </section>
-
-        {/* 3. Independent Dual Action Workbench: LEFT = Stake & Lock | RIGHT = Premium Pool Sell */}
-        <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
-          {/* LEFT: Stake & Lock (Luminous Violet-Indigo Crystal) */}
-          <div className={`${stakeCard} flex flex-col justify-between p-4 sm:p-5`}>
-            <TopLaserBeam color="#818cf8" glowColor="rgba(129, 140, 248, 0.55)" delayMs={0} durationMs={28000} />
-            <div className="space-y-3">
-              <div className="flex flex-nowrap items-center justify-between gap-2">
-                <h3 className="flex min-w-0 items-center gap-2 text-[0.92rem] font-semibold tracking-tight text-white sm:text-[1rem]">
-                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[#c4b5fd]/40 bg-[#8b5cf6]/24 text-[#e9d5ff]">
-                    <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
-                  </span>
-                  <span className="truncate">{t("stake.title", undefined, { days: active.config.lockDays })}</span>
-                </h3>
-                <span className="shrink-0 whitespace-nowrap rounded-lg border border-[#c4b5fd]/30 bg-[#8b5cf6]/18 px-2 py-0.5 text-[11px] font-medium tabular-nums text-[#ede9fe] sm:px-2.5 sm:text-xs">
-                  {t("badges.slotsUsed", undefined, { used: active.activeTicketCount })}
-                </span>
-              </div>
-
-              <div
-                className={`${glassSubtle} flex flex-nowrap items-center justify-between gap-2 px-3.5 py-2 text-xs`}
-                title={`${formatAmount(active.userTokenBalance, tokenDecimals, 2)} ${tokenDisplayUnit}`}
-              >
-                <span className="min-w-0 truncate whitespace-nowrap text-[#c4cbe6]">{t("stake.walletBalance")}</span>
-                <span className="shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums text-white">
-                  {formatCompactAmount(active.userTokenBalance, tokenDecimals, 2)} {tokenDisplayUnit}
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex min-h-11 items-center gap-2 rounded-xl border border-white/[0.18] bg-[#050814]/65 px-3.5 focus-within:border-[#a78bfa]/80">
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    value={stakeInput}
-                    onChange={(e) => setStakeInput(e.currentTarget.value)}
-                    placeholder={t("stake.placeholder")}
-                    className="min-h-10 min-w-0 flex-1 bg-transparent text-base font-semibold tabular-nums text-white outline-none placeholder:text-[#868fb0]"
-                  />
-                  <span className="shrink-0 border-l border-white/[0.16] pl-2.5 text-xs font-semibold text-[#c4b5fd]">
-                    {tokenSymbol}
-                  </span>
-                </div>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {PRESET_PERCENTS.map((pct) => (
-                    <button key={pct} type="button" onClick={() => setStakeByPercent(pct)} className={presetChipBtn}>
-                      {pct === 100 ? t("actions.percent100") : `${pct}%`}
-                    </button>
-                  ))}
-                </div>
-                {active.config.minStakePrincipal > 0n ? (
-                  <p className="text-[11px] text-[#aeb6d4]">
-                    {t("stake.minStakeHint", undefined, {
-                      min: formatAmount(active.config.minStakePrincipal, tokenDecimals, 0),
-                      symbol: tokenDisplayUnit,
-                    })}
-                  </p>
-                ) : null}
-              </div>
-
-              {referralEnabled && !userIsRootInviter ? (
-                <div className={`${glassSubtle} space-y-1.5 px-3.5 py-2 text-xs`}>
-                  {active.userBindingFinalized ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[#e0e4fa]">
-                      <span>{t("stake.inviterBoundHint")}</span>
-                      {active.userInviter.toLowerCase() !== ZERO_ADDRESS.toLowerCase() ? (
-                        <AddressLink address={active.userInviter} explorerBaseUrl={context.explorerBaseUrl} />
-                      ) : (
-                        <span className="text-white/50">—</span>
+          <div className="mx-3 border-b border-white/[0.16] py-3 min-[380px]:mx-4 sm:py-4 lg:mx-5">
+            <dl aria-label={actionTab === "stake" ? t("account.locks") : t("silver.sell")}
+              className="grid min-w-0 grid-cols-3 divide-x divide-white/15 text-center tabular-nums">
+              {actionSummary.map(({label, value, tone, hint, full, raw, pool}) => {
+                const unit = pool ? active.quoteSymbol : tokenSymbol;
+                const visible = pool || hasAccount;
+                const compact = value.length > 9 ? formatCompactAmount(raw, pool ? active.quoteDecimals : tokenDecimals, 2) : value;
+                return (
+                  <div key={label} className="flex min-w-0 flex-col items-center gap-1 px-0.5 [@container(min-width:400px)]:gap-1.5 [@container(min-width:400px)]:px-2">
+                    <dt className="flex max-w-full items-center text-[11px] font-medium leading-4 text-[#abb6ce] [@container(min-width:310px)]:text-xs">
+                      {hint ? (
+                        <button type="button" aria-expanded={help === "quota"} aria-controls={`${injectId}-quota-help`}
+                          onClick={() => setHelp(help === "quota" ? null : "quota")}
+                          className="inline-flex min-w-0 items-center [@container(min-width:310px)]:gap-0.5 hover:text-white">
+                          {label}<CircleHelp className="h-3 w-3 shrink-0" aria-hidden="true"/>
+                        </button>
+                      ) : label}
+                    </dt>
+                    <dd title={visible ? `${full ?? value} ${unit}` : undefined}
+                      className={`flex max-w-full flex-wrap items-baseline justify-center gap-x-1 text-[13px] font-semibold leading-tight [overflow-wrap:anywhere] [@container(min-width:310px)]:text-sm [@container(min-width:440px)]:text-base [@container(min-width:580px)]:text-lg ${tone}`}>
+                      {!visible ? "—" : compact === value ? value : (
+                        <>
+                          <span className="[@container(min-width:540px)]:hidden">{compact}</span>
+                          <span className="hidden [@container(min-width:540px)]:inline">{value}</span>
+                        </>
                       )}
+                      <span className="w-full text-[11px] font-medium leading-4 text-[#b3bfd9] [@container(min-width:440px)]:w-auto">{unit}</span>
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+            <p id={`${injectId}-quota-help`} hidden={help !== "quota"} className="mt-2 text-xs leading-5 text-[#e2e8ff]">
+              {t("silver.quotaHelp")} {actionTab === "redeem" ? t("redeem.limitHelp") : null}
+            </p>
+          </div>
+          {operations.map(({ action, status }) => {
+            const staking = action === "stake";
+            const amount = staking ? parsedStakeAmount : parsedRedeemAmount;
+            const balance = staking ? active.userTokenBalance : sale.limit;
+            const canSellNow = effectiveDexEnabled && cooldownRemainingSec === 0;
+            const amountTone = staking ? vaultInk.stake : vaultInk.floor;
+            const amountInput = staking ? stakeInput : redeemInput;
+            const amountId = `${injectId}-amount-${action}`;
+            const placeholder = staking ? t("stake.placeholder") : t("redeem.placeholder");
+            const err = staking
+              ? stakeBlockError || (stakeInput.trim() && parsedStakeAmount <= 0n ? t("errors.amountRequired") : null)
+              : redeemBlockError || (redeemInput.trim() && parsedRedeemAmount <= 0n ? t("errors.amountRequired") : null);
+            const showSaleEstimate = !staking && hasAccount && canSellNow && amount > 0n && !err;
+            return (
+              <section key={action} aria-labelledby={`${injectId}-action-${action}`} id={`${injectId}-panel-${action}`} role="tabpanel"
+                className={`${actionTab === action ? "flex" : "hidden"} min-w-0 flex-col gap-3 p-3 text-[13px] text-[#e2e5f5] min-[380px]:p-4 lg:gap-4 lg:p-5`}>
+                <div className="min-w-0 [container-type:inline-size]">
+                  <div className={`rounded-xl border bg-[#070a17]/75 px-3 pt-2.5 transition-colors focus-within:ring-2 [@container(min-width:420px)]:px-4 ${staking
+                    ? "border-[#8499be]/45 focus-within:border-[#86d4ff] focus-within:ring-[#86d4ff]/15"
+                    : "border-[#b8a588]/45 focus-within:border-[#ffd18b] focus-within:ring-[#ffd18b]/15"}`}>
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                      <label htmlFor={amountId} className="flex w-full min-w-0 items-center justify-between gap-2 text-sm font-semibold text-[#f4f7ff] [@container(min-width:420px)]:w-auto [@container(min-width:420px)]:text-[15px]">
+                        {t(staking ? "stake.amount" : "redeem.amount")}
+                        <span className={`[overflow-wrap:anywhere] [@container(min-width:420px)]:hidden ${amountTone}`}>{tokenSymbol}</span>
+                      </label>
+                      <span className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] text-[#b3bfd9] [@container(min-width:280px)]:gap-x-1.5 [@container(min-width:280px)]:text-xs [@container(min-width:420px)]:text-[13px]">
+                        <Wallet className="hidden h-3.5 w-3.5 [@container(min-width:420px)]:block" aria-hidden="true"/>
+                        {t("stake.walletBalance")}
+                        <strong className="font-medium tabular-nums text-[#e1ebff] [overflow-wrap:anywhere]">{hasAccount ? formatAmount(active.userTokenBalance,tokenDecimals,6) : "—"} {tokenSymbol}</strong>
+                      </span>
+                    </div>
+                    <div className={`flex min-h-12 min-w-0 items-center gap-2 [@container(min-width:420px)]:min-h-14 ${amountInput.length > 19 ? "-mx-1.5 [@container(min-width:280px)]:mx-0" : ""}`}>
+                      <input id={amountId} type="text" inputMode="decimal" autoComplete="off" aria-label={placeholder} placeholder="0.00"
+                        disabled={busyAction === action} aria-invalid={Boolean(err)} aria-describedby={err ? `${amountId}-error` : undefined} value={amountInput}
+                        onChange={e => staking ? setStakeInput(e.currentTarget.value) : setRedeemInput(e.currentTarget.value)}
+                        className={`min-h-10 w-0 min-w-0 flex-1 border-0 bg-transparent p-0 font-semibold tabular-nums text-white outline-none placeholder:font-medium placeholder:text-[#939dbb] ${amountInput.length > 19
+                          ? "font-mono text-base tracking-[-0.06em] [@container(min-width:280px)]:font-sans [@container(min-width:280px)]:tracking-[-0.035em] [@container(min-width:350px)]:text-lg [@container(min-width:540px)]:text-[23px]"
+                          : "text-lg tracking-tight [@container(min-width:300px)]:text-[22px] [@container(min-width:420px)]:text-[26px]"}`}/>
+                      <span className={`hidden max-w-[38%] border-l border-white/20 pl-3 text-right text-base font-semibold [overflow-wrap:anywhere] [@container(min-width:420px)]:block ${amountTone}`}>{tokenSymbol}</span>
+                    </div>
+                  </div>
+                  <div className="mt-2 grid min-w-0 grid-cols-4 gap-1.5 [@container(min-width:420px)]:gap-2.5">
+                    {PRESET_PERCENTS.map(pct => {
+                      const chosen = amount > 0n && amount === (balance * BigInt(pct)) / 100n;
+                      return (
+                        <button type="button" key={pct} aria-pressed={chosen} disabled={balance <= 0n || busyAction === action}
+                          onClick={() => staking ? setStakeByPercent(pct) : setRedeemByPercent(pct)}
+                          className={`inline-flex min-h-10 min-w-0 items-center justify-center rounded-lg border px-1 text-[13px] font-semibold tabular-nums transition-colors disabled:cursor-not-allowed disabled:opacity-50 [@container(min-width:420px)]:min-h-9 ${chosen ? (staking ? "border-[#ace6ff] bg-[#a5deff] text-[#11152a]" : "border-[#ffdfae] bg-[#ffd18b] text-[#21172a]") : staking ? "border-white/15 bg-white/[0.065] text-[#f4f6ff] hover:border-white/50 hover:bg-white/15" : "border-white/15 bg-[#090b1c]/75 text-[#e2e6f9] hover:border-[#bebdff]/60 hover:bg-white/10"}`}>
+                          {pct === 100 ? t("actions.percent100") : `${pct}%`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {staking ? (
+                    <div className="mt-2 flex flex-wrap items-baseline justify-between gap-1 text-xs tabular-nums text-[#b3bfd9] [@container(min-width:420px)]:text-[13px]">
+                      {active.config.minStakePrincipal > 0n ? (
+                        <span>{t("stake.minStakeHint", undefined, {min:formatAmount(active.config.minStakePrincipal,tokenDecimals,6),symbol:tokenDisplayUnit})}</span>
+                      ) : null}
+                      <span className="ml-auto">{hasAccount ? status : "—"}</span>
                     </div>
                   ) : (
-                    <>
-                      <label className="block text-[11px] text-[#c4cbe6]">{t("stake.inviterLabel")}</label>
-                      <input
-                        type="text"
-                        autoComplete="off"
-                        value={inviterInput}
-                        onChange={(e) => setInviterInput(e.currentTarget.value)}
-                        placeholder={t("stake.inviterPlaceholder")}
-                        className="min-h-9 w-full rounded-lg border border-white/[0.16] bg-[#040712]/70 px-3 font-mono text-xs text-white outline-none placeholder:text-[#828bad] focus:border-[#a78bfa]/70"
-                      />
-                      {inviterCheck.checking ? (
-                        <p className="text-[11px] text-[#94a3b8]">{t("stake.inviterChecking")}</p>
-                      ) : inviterCheck.checkError ? (
-                        <p className="text-[11px] text-amber-300">{t("stake.inviterCheckFailed")}</p>
-                      ) : inviterCheck.valid === true ? (
-                        <p className="text-[11px] text-emerald-300">{t("stake.inviterValid")}</p>
-                      ) : inviterCheck.valid === false ? (
-                        <p className="text-[11px] text-rose-300">
-                          {inviterCheck.reason === "self"
-                            ? t("stake.inviterInvalidSelf")
-                            : inviterCheck.reason === "userIsRoot"
-                              ? t("stake.inviterInvalidRoot")
-                              : t("stake.inviterInvalidUnqualified")}
-                        </p>
-                      ) : null}
-                    </>
+                    <div className="mt-2 flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-xs tabular-nums text-[#b3bfd9] [@container(min-width:420px)]:text-[13px]">
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{t("redeem.limit")} <strong className="font-semibold text-[#f6e1bf]">{hasAccount && canSellNow ? formatAmount(sale.limit,tokenDecimals,6) : "—"} {tokenSymbol}</strong></span>
+                      <span className="ml-auto inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                        {canSellNow && !baseWriteDisabled && sale.limit > 0n ? (
+                          <span className="hidden items-center gap-1.5 text-[#70e7ba] [@container(min-width:460px)]:inline-flex">
+                            <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#94eac9]"/>{t("redeem.ready")}
+                          </span>
+                        ) : null}
+                        <span className={cooldownRemainingSec > 0 ? vaultInk.floor : vaultInk.label}>{status}</span>
+                      </span>
+                    </div>
                   )}
                 </div>
-              ) : null}
-
-              {/* Unified Compact Stake Telemetry Strip */}
-              <div className={`${glassSubtle} overflow-hidden text-xs`}>
-                <div className="grid grid-cols-1 divide-y divide-white/[0.08] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-                  <div
-                    className="min-w-0 px-3 py-2.5"
-                    title={t("stake.dailyReleaseVal", undefined, {
-                      amount: formatAmount(dailyReleaseEstimate, tokenDecimals, 0),
-                      symbol: tokenDisplayUnit,
-                    })}
-                  >
-                    <div className="truncate text-[11px] text-[#aeb6d4]">{t("stake.dailyRelease")}</div>
-                    <div className="mt-1 truncate whitespace-nowrap text-xs font-semibold tabular-nums text-white sm:text-[13px]">
-                      {t("stake.dailyReleaseVal", undefined, {
-                        amount: formatCompactAmount(dailyReleaseEstimate, tokenDecimals, 0),
-                        symbol: tokenDisplayUnit,
-                      })}
-                    </div>
-                  </div>
-                  <div className="min-w-0 px-3 py-2.5">
-                    <div className="truncate text-[11px] text-[#aeb6d4]">{t("stake.firstRelease")}</div>
-                    <div className="mt-1 truncate whitespace-nowrap text-xs font-semibold tabular-nums text-white sm:text-[13px]">
-                      {t("stake.firstReleaseVal")}
-                    </div>
-                  </div>
-                  <div className="min-w-0 px-3 py-2.5">
-                    <div className="truncate text-[11px] text-[#aeb6d4]">{t("stake.weightLabel")}</div>
-                    <div className="mt-1 truncate whitespace-nowrap text-xs font-semibold text-[#ddd6fe] sm:text-[13px]">
-                      {t("stake.weightVal")}
-                    </div>
-                  </div>
-                </div>
-                {active.lockerCreationFee > 0n ? (
-                  <div className="flex items-center justify-between gap-3 border-t border-white/[0.08] px-3 py-2 text-[11px] text-[#c4cbe6]">
-                    <span className="shrink-0 whitespace-nowrap">{t("stake.lockerFeeLabel")}</span>
-                    <strong className="whitespace-nowrap font-semibold tabular-nums text-white">
-                      {formatAmount(active.lockerCreationFee, 18, 4)} BNB
-                    </strong>
-                  </div>
-                ) : null}
-              </div>
-            </div>
-
-            <div className="mt-3.5">
-              {stakeBlockError ? (
-                <p className="mb-2.5 text-xs text-amber-300">{stakeBlockError}</p>
-              ) : null}
-
-              <button
-                type="button"
-                disabled={stakeDisabled}
-                onClick={() => void handleStake()}
-                className={`${violetActionBtn} w-full`}
-              >
-                {busyAction === "stake" ? (
+                {staking ? (
                   <>
-                    <RefreshCw className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-                    {getBusyButtonLabel("stake")}
-                  </>
-                ) : (
-                  <>
-                    {stakeNeedsApproval ? t("stake.approve") : t("stake.submit")}
-                    <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  </>
-                )}
-              </button>
-              {renderActionFeedback("stake")}
-            </div>
-          </div>
-
-          {/* RIGHT: Premium Pool Sell & Burn (Crystalline Ice-Cyan & Pearl Chrome) */}
-          <div className={`${redeemCard} flex flex-col justify-between p-4 sm:p-5`}>
-            <TopLaserBeam color="#38bdf8" glowColor="rgba(56, 189, 248, 0.55)" delayMs={-11000} durationMs={28000} />
-            <div className="space-y-3">
-              <div className="flex flex-nowrap items-center justify-between gap-2">
-                <h3 className="flex min-w-0 items-center gap-2 text-[0.92rem] font-semibold tracking-tight text-white sm:text-[1rem]">
-                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[#7dd3fc]/40 bg-[#38bdf8]/18 text-[#bae6fd]">
-                    <Flame className="h-3.5 w-3.5" aria-hidden="true" />
-                  </span>
-                  <span className="truncate">{t("redeem.title", undefined, { pct: premiumPct })}</span>
-                </h3>
-                <span className="shrink-0 whitespace-nowrap rounded-lg border border-[#7dd3fc]/30 bg-[#38bdf8]/16 px-2 py-0.5 text-[11px] font-medium tabular-nums text-[#cffafe] sm:px-2.5 sm:text-xs">
-                  {cooldownRemainingSec > 0
-                    ? t("badges.cooldownWaiting", undefined, { time: formatCountdown(cooldownRemainingSec) })
-                    : t("badges.cooldownReady")}
-                </span>
-              </div>
-
-              <div
-                className={`${glassSubtle} flex flex-nowrap items-center justify-between gap-2 px-3.5 py-2 text-xs`}
-                title={`${formatAmount(active.userQuotaAvailable, tokenDecimals, 2)} ${tokenDisplayUnit}`}
-              >
-                <span className="min-w-0 truncate whitespace-nowrap text-[#c4cbe6]">{t("redeem.availableQuota")}</span>
-                <span className="shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums text-white">
-                  {formatCompactAmount(active.userQuotaAvailable, tokenDecimals, 2)} {tokenDisplayUnit}
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex min-h-11 items-center gap-2 rounded-xl border border-white/[0.18] bg-[#050814]/65 px-3.5 focus-within:border-[#67e8f9]/80">
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    value={redeemInput}
-                    onChange={(e) => setRedeemInput(e.currentTarget.value)}
-                    placeholder={t("redeem.placeholder")}
-                    className="min-h-10 min-w-0 flex-1 bg-transparent text-base font-semibold tabular-nums text-white outline-none placeholder:text-[#868fb0]"
-                  />
-                  <span className="shrink-0 border-l border-white/[0.16] pl-2.5 text-xs font-semibold text-[#7dd3fc]">
-                    {tokenSymbol}
-                  </span>
-                </div>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {PRESET_PERCENTS.map((pct) => (
-                    <button key={pct} type="button" onClick={() => setRedeemByPercent(pct)} className={presetChipBtn}>
-                      {pct === 100 ? t("actions.percent100") : `${pct}%`}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <label className={`${glassSubtle} flex cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-xs text-[#e5e9fa]`}>
-                <span className="flex min-w-0 items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={useUnclaimedFirst}
-                    onChange={(e) => setUseUnclaimedFirst(e.target.checked)}
-                    className="h-3.5 w-3.5 shrink-0 accent-[#7dd3fc]"
-                  />
-                  <span
-                    className="truncate"
-                    title={t("redeem.oneClickLabel", undefined, {
-                      amount: formatAmount(totalUnclaimedPrincipal, tokenDecimals, 0),
-                      symbol: tokenDisplayUnit,
-                    })}
-                  >
-                    {t("redeem.oneClickLabel", undefined, {
-                      amount: formatCompactAmount(totalUnclaimedPrincipal, tokenDecimals, 0),
-                      symbol: tokenDisplayUnit,
-                    })}
-                  </span>
-                </span>
-                <span className="shrink-0 whitespace-nowrap font-medium text-[#7dd3fc]">{t("redeem.oneClickBadge")}</span>
-              </label>
-
-              {/* Clean Estimate Box: only approximate payout */}
-              <div
-                className="min-w-0 rounded-xl border border-[#38bdf8]/[0.24] bg-[linear-gradient(135deg,rgba(14,165,233,0.12)_0%,rgba(6,11,26,0.52)_100%)] px-4 py-3.5"
-                title={`≈ ${formatAmount(estimatedRedeemQuote, active.quoteDecimals, 4)} ${active.quoteSymbol}`}
-              >
-                <div className="flex flex-nowrap items-center justify-between gap-2">
-                  <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[#c4d4ec]">{t("redeem.estimateLabel")}</span>
-                  <span className="min-w-0 truncate whitespace-nowrap text-right text-lg font-semibold tabular-nums text-[#e0f2fe] sm:text-xl">
-                    ≈ {formatCompactAmount(estimatedRedeemQuote, active.quoteDecimals, 4)} {active.quoteSymbol}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-3.5">
-              {!usingPreviewData && hasRealSnapshot && active.isPremiumEnabled && !dexAvailable ? (
-                <p className="mb-2.5 text-xs text-amber-300">{t("redeem.fsiLagNotice")}</p>
-              ) : redeemBlockError ? (
-                <p className="mb-2.5 text-xs text-amber-300">{redeemBlockError}</p>
-              ) : null}
-
-              <button
-                type="button"
-                disabled={redeemDisabled}
-                onClick={() => void handleRedeem()}
-                className={`${pearlActionBtn} w-full`}
-              >
-                {busyAction === "redeem" ? (
-                  <>
-                    <RefreshCw className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-                    {getBusyButtonLabel("redeem")}
-                  </>
-                ) : (
-                  <>
-                    {!effectiveDexEnabled
-                      ? t("redeem.disabledCurve")
-                      : redeemNeedsApproval
-                        ? t("redeem.approve")
-                        : t("redeem.submit")}
-                    <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  </>
-                )}
-              </button>
-              {renderActionFeedback("redeem")}
-            </div>
-          </div>
-        </section>
-
-        {/* 4. Bottom Dual Panels: LEFT = My Lock-up Tickets | RIGHT = Dividends & Referral (items-start prevents hollow void) */}
-        <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[1.08fr_0.92fr] lg:items-start lg:gap-5">
-          {/* LEFT: My Lock-up Tickets */}
-          <div className={`${glassPanel} space-y-3.5 p-4 sm:p-5`}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <h3 className={`${sectionTitle} whitespace-nowrap`}>{t("tickets.title")}</h3>
-                <span className="shrink-0 whitespace-nowrap rounded-lg border border-white/[0.15] bg-white/[0.07] px-2 py-0.5 text-xs tabular-nums text-[#e5e7fa]">
-                  {t("badges.unsettledCount", undefined, { used: active.activeTicketCount })}
-                </span>
-              </div>
-              <button
-                type="button"
-                disabled={baseWriteDisabled || claimablePrincipalIds.length === 0}
-                onClick={() => void handleClaimPrincipal()}
-                title={t("tickets.claimAll", undefined, {
-                  amount: formatAmount(totalUnclaimedPrincipal, tokenDecimals, 0),
-                  symbol: tokenDisplayUnit,
-                })}
-                className={`${quietGlassBtn} max-w-full whitespace-nowrap`}
-              >
-                {busyAction === "claimPrincipal" ? (
-                  <>
-                    <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                    {getBusyButtonLabel("claimPrincipal")}
-                  </>
-                ) : (
-                  <span className="truncate">
-                    {t("tickets.claimAll", undefined, {
-                      amount: formatCompactAmount(totalUnclaimedPrincipal, tokenDecimals, 0),
-                      symbol: tokenDisplayUnit,
-                    })}
-                  </span>
-                )}
-              </button>
-            </div>
-            {renderActionFeedback("claimPrincipal")}
-
-            {active.pagedTickets.length === 0 ? (
-              <div className={`${glassSubtle} flex flex-col items-center justify-center gap-2 px-4 py-8 text-center`}>
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.12] bg-white/[0.05] text-[#a5b4fc]">
-                  <Lock className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <p className="max-w-sm text-xs leading-relaxed text-[#b4bcd8]">{t("states.noTickets")}</p>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {active.pagedTickets.map((ticket) => {
-                  const progressPct = Math.min(
-                    100,
-                    Math.round((ticket.currentDay / Math.max(1, active.config.lockDays)) * 100),
-                  );
-                  const dailyPct = (100 / Math.max(1, active.config.lockDays)).toFixed(
-                    100 % Math.max(1, active.config.lockDays) === 0 ? 0 : 2,
-                  );
-                  return (
-                    <div key={ticket.id.toString()} className={`${glassSubtle} px-3.5 py-3`}>
-                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className="shrink-0 whitespace-nowrap rounded-md border border-[#c4b5fd]/30 bg-[#8b5cf6]/15 px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-[#ddd6fe]">
-                            #{ticket.id.toString()}
-                          </span>
-                          <span
-                            className="truncate whitespace-nowrap text-sm font-semibold tabular-nums text-white"
-                            title={`${formatAmount(ticket.principal, tokenDecimals, 0)} ${tokenDisplayUnit}`}
-                          >
-                            {formatCompactAmount(ticket.principal, tokenDecimals, 0)} {tokenDisplayUnit}
-                          </span>
-                          <span
-                            className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                              ticket.settled
-                                ? "bg-white/[0.08] text-[#94a3b8]"
-                                : "bg-emerald-500/15 text-emerald-300"
-                            }`}
-                          >
-                            {ticket.settled ? t("tickets.statusSettled") : t("tickets.statusActive")}
-                          </span>
+                    {referralEnabled && !userIsRootInviter ? (
+                      active.userBindingFinalized ? (
+                        <div className={metaRow}>
+                          {t("silver.inviter")}
+                          {active.userInviter.toLowerCase() !== ZERO_ADDRESS.toLowerCase()
+                            ? <AddressLink address={active.userInviter} explorerBaseUrl={context.explorerBaseUrl} />
+                            : <span>{t("silver.noInviter")}</span>}
                         </div>
-                        <span className="shrink-0 whitespace-nowrap text-xs font-medium tabular-nums text-[#7dd3fc]">
-                          {t("tickets.dayProgress", undefined, {
-                            day: ticket.currentDay,
-                            total: active.config.lockDays,
-                            pct: dailyPct,
-                          })}
-                        </span>
+                      ) : (
+                        <div className="min-w-0">
+                          <label className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                            <span className="text-xs sm:text-[13px]">{t("compact.inviter")}</span>
+                            <input type="text" disabled={busyAction === "stake"} value={inviterInput} autoComplete="off" onChange={e=>setInviterInput(e.currentTarget.value)}
+                              placeholder={inviterPlaceholder} aria-describedby={`${injectId}-invite-info`}
+                              className="min-h-10 w-full min-w-0 rounded-lg border border-white/20 bg-[#090b1b]/50 px-2 text-base text-white outline-none placeholder:text-[12px] placeholder:text-[#9faac5] focus:border-white/70 sm:min-h-9 sm:w-0 sm:flex-1 sm:px-3 sm:text-[13px]"/>
+                          </label>
+                          <span id={`${injectId}-invite-info`} className="sr-only">{inviterPlaceholder}</span>
+                          <div role="status" className="text-[13px] empty:hidden">
+                            {inviterCheck.checking ? (
+                              <span>{t("stake.inviterChecking")}</span>
+                            ) : inviterCheck.checkError ? (
+                              <span className="text-[#ffdaa4]">{t("stake.inviterCheckFailed")} <button type="button" className="underline" disabled={loadingReader} onClick={() => void loadData()}>{t("reader.retryBtn")}</button></span>
+                            ) : inviterCheck.valid === true ? (
+                              <span className="text-[#a2f3d9]">{t("stake.inviterValid")}</span>
+                            ) : inviterCheck.valid === false ? (
+                              <span className="text-[#ffb6bf]">
+                                {inviterCheck.reason === "self" ? t("stake.inviterInvalidSelf")
+                                  : inviterCheck.reason === "userIsRoot" ? t("stake.inviterInvalidRoot")
+                                    : t("stake.inviterInvalidUnqualified")}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                      )
+                    ) : null}
+                    <dl className="grid min-w-0 grid-cols-1 items-start gap-y-2.5 rounded-xl border border-[#86d4ff]/20 [@container(min-width:490px)]:grid-cols-2 bg-[linear-gradient(105deg,#86d4ff10,#a8b7ff08)] px-3 py-3 text-xs tabular-nums text-[#b3bfd9] [overflow-wrap:anywhere] [@container(min-width:420px)]:px-4 [@container(min-width:420px)]:text-[13px]">
+                      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-1.5 gap-y-1 [@container(min-width:490px)]:block [@container(min-width:490px)]:pr-2">
+                        <dt className="flex items-center gap-1.5">
+                          <Clock3 className="hidden h-3.5 w-3.5 shrink-0 text-[#9ddafe] [@container(min-width:490px)]:block" aria-hidden="true"/>{t("compact.first")}
+                        </dt>
+                        <dd className="ml-auto font-semibold leading-5 text-[#f2f6ff] [@container(min-width:490px)]:mt-1.5 [@container(min-width:490px)]:text-[15px]">
+                          {context.chainId === 97 ? t("stake.firstReleaseTest") : t("stake.firstReleaseVal")}
+                        </dd>
                       </div>
-                      <div className={`mt-2 h-1.5 ${barTrack}`}>
-                        <div className={iridescentBarFill} style={{ width: `${Math.max(2, progressPct)}%` }} />
+                      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-1.5 gap-y-1 border-white/15 [@container(min-width:490px)]:block [@container(min-width:490px)]:border-l [@container(min-width:490px)]:pl-4 [@container(min-width:490px)]:text-right">
+                        <dt>{t(context.chainId === 97 ? "panel.releaseMinute" : "panel.releaseDaily")}</dt>
+                        <dd className="ml-auto text-right text-sm font-semibold leading-5 text-[#86d4ff] [@container(min-width:490px)]:mt-1.5 [@container(min-width:490px)]:text-lg [@container(min-width:490px)]:leading-5" aria-live="polite">
+                          {hasRealSnapshot && active.config.lockDays > 0
+                            ? amount > 0n && !err
+                              ? <>{formatAmount(dailyReleaseEstimate,tokenDecimals,6)} <span className="text-xs font-medium text-[#c0d3eb]">{tokenDisplayUnit}</span></>
+                              : <>{formatBpsPercent(Number(cycleBps))}%</>
+                            : "—"}
+                        </dd>
                       </div>
-                      <div className="mt-2 flex flex-nowrap items-center justify-between gap-2 text-xs tabular-nums text-[#a5a7c8]">
-                        <span
-                          className="min-w-0 truncate whitespace-nowrap"
-                          title={`${formatAmount(ticket.unclaimedPrincipal, tokenDecimals, 0)} ${tokenDisplayUnit}`}
-                        >
-                          {t("tickets.claimable")}:{" "}
-                          <strong className="text-white">
-                            {formatCompactAmount(ticket.unclaimedPrincipal, tokenDecimals, 0)} {tokenDisplayUnit}
-                          </strong>
-                        </span>
-                        <span
-                          className="shrink-0 whitespace-nowrap"
-                          title={`${formatAmount(ticket.weight / BPS_DENOM, tokenDecimals, 0)} ${tokenDisplayUnit}`}
-                        >
-                          {t("tickets.unreleasedWeight")}:{" "}
-                          <strong className="text-white">
-                            {formatCompactAmount(ticket.weight / BPS_DENOM, tokenDecimals, 0)} {tokenDisplayUnit}
-                          </strong>
-                        </span>
-                      </div>
+                      {!active.lockerFeeOk || active.lockerCreationFee > 0n ? (
+                        <div className="col-span-full flex flex-wrap items-baseline justify-between gap-1 border-t border-white/[0.12] pt-2">
+                          <dt>{t("panel.lockerFee")}</dt>
+                          <dd className="font-medium text-white">{active.lockerFeeOk ? `${formatAmount(active.lockerCreationFee,18,8)} BNB` : t("reader.feeUnknown")}</dd>
+                        </div>
+                      ) : null}
+                      {firstBps !== cycleBps ? (
+                        <div className="col-span-full flex flex-wrap items-baseline justify-between gap-1">
+                          <dt>{t("silver.firstAmount")}</dt>
+                          <dd className="font-medium text-white">{amount > 0n && !err ? `${tokenText(firstReleaseEstimate)} ${tokenSymbol}` : `${formatBpsPercent(Number(firstBps))}%`}</dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                  </>
+                ) : (
+                  <label className="grid min-h-10 min-w-0 cursor-pointer grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 rounded-lg text-xs has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#ffd18b] [@container(min-width:420px)]:text-[13px] [@container(min-width:540px)]:grid-cols-[18px_auto_minmax(0,1fr)_auto]">
+                    <input type="checkbox" checked={useUnclaimedFirst} aria-label={t("panel.fromReleased")}
+                      disabled={busyAction === "redeem"} onChange={e => setUseUnclaimedFirst(e.target.checked)} className="peer sr-only"/>
+                    <span aria-hidden="true" className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] border border-white/40 bg-[#0d1023] text-transparent peer-checked:border-[#ffd18b] peer-checked:bg-[#ffd18b] peer-checked:text-[#171930]">
+                      <Check className="h-3.5 w-3.5" strokeWidth={3}/>
+                    </span>
+                    <span className="font-medium text-[#f2f3ff]">{t("panel.fromReleased")}</span>
+                    <span className="col-span-2 col-start-2 row-start-2 text-xs leading-4 text-[#b3bfd9] [@container(min-width:540px)]:col-auto [@container(min-width:540px)]:row-auto">{t(useUnclaimedFirst ? "redeem.sourceHint" : "redeem.walletHint")}</span>
+                    <span className="text-right text-[11px] font-medium text-[#f6d69d] [@container(min-width:420px)]:text-xs">
+                      {useUnclaimedFirst ? t("redeem.oneClickBadge") : t("redeem.walletOnly")}
+                    </span>
+                  </label>
+                )}
+                {err ? <p id={`${amountId}-error`} role="status" className="rounded-lg bg-[#441f25]/80 p-2 text-xs leading-5 text-[#ffd6bd] sm:text-[13px]">{err}</p>
+                  : !staking && canSellNow && sale.poolLimited ? <p role="status" className="text-xs leading-5 text-[#ffe0ac]">{t("redeem.poolLimit", undefined, {amount:tokenText(sale.limit),symbol:tokenSymbol})}</p> : null}
+                <div className="flex min-w-0 flex-col">
+                  <div className="flex min-w-0 flex-col gap-3">
+                    {!staking ? (
+                      <dl className="grid min-w-0 grid-cols-1 items-start gap-y-2.5 rounded-xl border border-[#ffd18b]/20 bg-[linear-gradient(105deg,#ffd18b0b,#ffbe6412)] px-3 py-3 text-xs tabular-nums text-[#b3bfd9] [overflow-wrap:anywhere] [@container(min-width:420px)]:px-4 [@container(min-width:420px)]:text-[13px] [@container(min-width:490px)]:grid-cols-2">
+                        <div data-sale-source="principal" className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-1.5 gap-y-1 [@container(min-width:490px)]:block [@container(min-width:490px)]:pr-2">
+                          <dt>{t("redeem.fromPrincipal")}</dt>
+                          <dd className={`ml-auto font-semibold leading-5 [@container(min-width:490px)]:mt-1.5 [@container(min-width:490px)]:text-[15px] ${showSaleEstimate && sale.fromPrincipal > 0n ? vaultInk.stake : vaultInk.label}`}>
+                            {showSaleEstimate ? <>{tokenText(sale.fromPrincipal)} <span className="text-xs font-medium text-[#b3bfd9]">{tokenSymbol}</span></> : "—"}
+                          </dd>
+                        </div>
+                        <div data-sale-source="wallet" className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-1.5 gap-y-1 border-white/15 [@container(min-width:490px)]:block [@container(min-width:490px)]:border-l [@container(min-width:490px)]:pl-4 [@container(min-width:490px)]:text-right">
+                          <dt>{t("redeem.fromWallet")}</dt>
+                          <dd className={`ml-auto font-semibold leading-5 [@container(min-width:490px)]:mt-1.5 [@container(min-width:490px)]:text-[15px] ${showSaleEstimate && sale.fromWallet > 0n ? "text-white" : vaultInk.label}`}>
+                            {showSaleEstimate ? <>{tokenText(sale.fromWallet)} <span className="text-xs font-medium text-[#b3bfd9]">{tokenSymbol}</span></> : "—"}
+                          </dd>
+                        </div>
+                        <div className="col-span-full flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-white/[0.12] pt-2.5">
+                          <dt className="font-medium text-[#e6e9fa]">{t("redeem.estimateLabel")}</dt>
+                          <dd className={`ml-auto min-w-0 text-right text-xl font-semibold leading-tight [@container(min-width:420px)]:text-[22px] ${showSaleEstimate && sale.quote > 0n ? vaultInk.floor : vaultInk.label}`} aria-live="polite">
+                            {showSaleEstimate && active.premiumPriceX18 > 0n
+                              ? <>≈ {formatAmount(sale.quote,active.quoteDecimals,8)} <span className="text-[13px] font-medium text-[#f3d9b3]">{active.quoteSymbol}</span></> : "—"}
+                          </dd>
+                        </div>
+                      </dl>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={action === "stake" ? stakeDisabled : redeemDisabled}
+                      aria-label={action === "redeem" && !effectiveDexEnabled && busyAction !== action ? t("redeem.disabledCurve") : undefined}
+                      onClick={() => action === "stake" ? void handleStake() : void handleRedeem()}
+                      className={`inline-flex min-h-12 w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-[15px] font-semibold leading-tight text-[#0c1628] transition enabled:hover:brightness-110 disabled:cursor-not-allowed disabled:border-white/15 disabled:bg-none disabled:bg-[#232b41] disabled:text-[#aebbd2] ${staking
+                        ? "border-[#bfe7ff] bg-[linear-gradient(108deg,#b6e8ff,#87ccff)]"
+                        : "border-[#ffe7ba] bg-[linear-gradient(108deg,#ffe4b6,#ffc67a)]"}`}
+                    >
+                      {busyAction === action ? (
+                        <>
+                          <RefreshCw className="h-4 w-4 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+                          {getBusyButtonLabel(action)}
+                        </>
+                      ) : (
+                        <>
+                          {action === "stake"
+                            ? stakeNeedsApproval ? t("stake.approve") : t("stake.submit")
+                            : !effectiveDexEnabled ? (
+                              <>
+                                <span className="lg:hidden">{t("redeem.afterListing")}</span>
+                                <span className="hidden lg:inline">{t("redeem.disabledCurve")}</span>
+                              </>
+                            )
+                              : redeemNeedsApproval ? t("redeem.approve") : t("redeem.submit")}
+                          <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  {renderActionFeedback(action)}
+                </div>
+              </section>
+            );
+          })}
+        </section>
+        <section data-panel="records" aria-label={t("silver.records")} aria-busy={loadingPage}
+          className={`${glassCard} flex min-w-0 flex-col bg-[#0a0c1c]/55 p-3 [container-type:inline-size] sm:p-4 lg:px-5 [@container(min-width:960px)]:col-span-2 [@container(min-width:960px)]:row-start-2`}>
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 flex-col gap-1 [@container(min-width:450px)]:flex-row [@container(min-width:450px)]:items-center [@container(min-width:450px)]:justify-between [@container(min-width:450px)]:pr-1">
+              <h3 className={sectionHeading}>
+                <button type="button" aria-expanded={ordersOpen} aria-controls={`${injectId}-orders`}
+                  onClick={() => setOrdersOpen(open => !open)}
+                  className="flex min-h-8 items-center gap-2 text-left hover:text-[#cdcfff] [@container(min-width:450px)]:min-h-10">
+                  {t("silver.records")}
+                  <span className="rounded-md bg-white/10 px-1.5 text-xs font-medium leading-5 tabular-nums text-[#e4e6f9]">{hasAccount ? active.totalTicketCount : "—"}</span>
+                  <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-[#ced4ed] motion-safe:transition-transform ${ordersOpen ? "rotate-180" : ""}`}/>
+                </button>
+              </h3>
+              <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[11px] text-[#abb6ce] [@container(min-width:350px)]:text-xs">
+                {t("tickets.totalClaimable")}
+                <strong className={`text-[13px] font-semibold tabular-nums [@container(min-width:450px)]:text-base ${totalUnclaimedPrincipal > 0n ? vaultInk.stake : vaultInk.label}`}>
+                  {hasAccount ? formatAmount(totalUnclaimedPrincipal, tokenDecimals, 6) : "—"} <span className="text-[11px] font-medium text-[#b3bfd9]">{tokenSymbol}</span>
+                </strong>
+              </span>
+            </div>
+            {renderClaimButton(principalClaim)}
+          </div>
+          {renderActionFeedback(principalClaim.action)}
+          <div id={`${injectId}-orders`} hidden={!ordersOpen} className="min-w-0 pt-3">
+            <div role="group" aria-label={t("tickets.filter")} className="mb-3 grid w-full grid-cols-3 gap-1 rounded-xl border border-white/10 bg-[#080b19]/65 p-1 [@container(min-width:420px)]:w-fit">
+              {filters.map(filter => (
+                <button key={filter.key} type="button" aria-pressed={active.ticketFilter === filter.key}
+                  disabled={pageBusy || !hasAccount}
+                  onClick={() => { if (active.ticketFilter !== filter.key) void handleTicketPageChange(0, filter.key); }}
+                  className="inline-flex min-h-9 min-w-0 items-center justify-center gap-1 rounded-lg px-1 text-[11px] font-medium text-[#b3bfd9] transition-colors hover:bg-white/10 aria-pressed:bg-[#303850] aria-pressed:text-white aria-pressed:shadow-[inset_0_0_0_1px_#a5cbff50] disabled:cursor-not-allowed [@container(min-width:320px)]:gap-1.5 [@container(min-width:320px)]:text-xs [@container(min-width:420px)]:px-4 [@container(min-width:420px)]:text-[13px]">
+                  {filter.label}
+                  {hasAccount ? <span className={`text-[11px] tabular-nums [@container(min-width:320px)]:text-xs ${filter.key === "open" && filter.count > 0 ? "text-[#70e7ba]" : "text-[#c2cee6]"}`}>{filter.count}</span> : null}
+                </button>
+              ))}
+            </div>
+            <table className="w-full table-fixed border-collapse text-right text-[11px] leading-5 tabular-nums text-[#f6f7ff] [@container(min-width:300px)]:text-xs [@container(min-width:460px)]:text-[13px] [@container(min-width:590px)]:text-sm">
+              <caption className="sr-only">{t("silver.records")} · {tokenSymbol}</caption>
+              <thead className="bg-[#a5b0ea]/10 text-[11px] text-[#d2d7ee] [@container(min-width:300px)]:text-xs">
+                <tr className="[&>th:first-child]:rounded-l-md [&>th:last-child]:rounded-r-md [&>th]:px-1 [&>th]:py-2 [&>th]:font-medium [@container(min-width:460px)]:[&>th]:px-2 [@container(min-width:590px)]:[&>th]:px-3">
+                  <th scope="col" className="w-[28%] text-left [@container(min-width:460px)]:w-[17%] [@container(min-width:620px)]:w-[13%]">
+                    <span className="hidden [@container(min-width:460px)]:inline">{t("tickets.number")}</span>
+                    <span className="[@container(min-width:460px)]:hidden">{t("silver.position")}</span>
+                  </th>
+                  <th scope="col" className="hidden w-[14%] text-center [@container(min-width:620px)]:table-cell">{t("tickets.state")}</th>
+                  <th scope="col" className="hidden w-[22%] [@container(min-width:460px)]:table-cell [@container(min-width:620px)]:w-[18%]">{t("silver.position")}</th>
+                  <th scope="col" className="w-[22%] text-center [@container(min-width:460px)]:w-[20%] [@container(min-width:620px)]:w-[19%]">
+                    <span className="hidden [@container(min-width:460px)]:inline">{t("silver.release")}</span>
+                    <span className="[@container(min-width:460px)]:hidden">{t(context.chainId === 97 ? "tickets.minutes" : "tickets.days")}</span>
+                  </th>
+                  {/* Keep all visible widths at 100% when an expanded row spans hidden columns. */}
+                  <th scope="col" className="w-1/4 [@container(min-width:460px)]:w-[20.5%] [@container(min-width:620px)]:w-[18%]">
+                    <span className="hidden [@container(min-width:300px)]:inline">{t("silver.locked")}</span>
+                    <span className="[@container(min-width:300px)]:hidden">{t("tickets.lockedShort")}</span>
+                  </th>
+                  <th scope="col" className="w-1/4 [@container(min-width:460px)]:w-[20.5%] [@container(min-width:620px)]:w-[18%]">{t("silver.principal")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {active.pagedTickets.length === 0 ? (
+                  <tr><td colSpan={6}>
+                    <div className="flex min-h-28 items-center justify-center gap-2 px-2 py-6 text-sm text-[#cdcfe4]">
+                      <Lock className="h-4 w-4 shrink-0" aria-hidden="true"/>{t(!hasAccount ? "reader.connectOrders" : active.ticketFilter === "all" ? "states.noTickets" : "tickets.noMatches")}
                     </div>
+                  </td></tr>
+                ) : active.pagedTickets.map(ticket => {
+                  const expanded = expandedId === ticket.id;
+                  const id = ticket.id.toString();
+                  // Reader keeps a fully released position active until all claims are settled.
+                  const status = t(ticket.settled ? "tickets.statusSettled" : "tickets.statusActive");
+                  const statusColor = ticket.settled ? "text-[#bbc3d8]" : "text-[#70e7ba]";
+                  const days = t(context.chainId === 97 ? "silver.minute" : "silver.day", undefined, {
+                    day: ticket.currentDay, total: active.config.lockDays,
+                  });
+                  const principal = formatAmount(ticket.principal, tokenDecimals, 5);
+                  return (
+                    <Fragment key={id}>
+                      <tr className={`relative border-b border-white/[0.12] font-medium transition-colors hover:bg-white/[0.05] focus-within:bg-white/[0.07] [&>td]:px-1 [&>td]:py-3 [@container(min-width:460px)]:[&>td]:px-2 [@container(min-width:590px)]:[&>td]:px-3 ${expanded ? "bg-[#acb4ff]/[0.07]" : ""}`}>
+                        <th scope="row" className="px-1 text-left font-medium [@container(min-width:460px)]:px-2 [@container(min-width:590px)]:px-3">
+                          <button type="button" aria-expanded={expanded} aria-label={`${t("tickets.number")} #${id} · ${principal} ${tokenSymbol} · ${status}`}
+                            onClick={() => setExpandedId(expanded ? null : ticket.id)}
+                            className="flex min-h-12 w-full min-w-0 flex-col items-start justify-center py-1.5 text-left after:absolute after:inset-0">
+                            <span className="font-semibold text-white [@container(min-width:460px)]:hidden">{principal}</span>
+                            <span className="flex items-center gap-0.5 text-[#b6c7ff] [@container(min-width:460px)]:gap-1">
+                              <ChevronRight className={`h-3 w-3 shrink-0 transition-transform [@container(min-width:460px)]:h-3.5 [@container(min-width:460px)]:w-3.5 ${expanded ? "rotate-90" : ""}`} aria-hidden="true"/>
+                              #{id}
+                            </span>
+                          </button>
+                        </th>
+                        <td className="hidden text-center [@container(min-width:620px)]:table-cell [@container(max-width:800px)]:!px-0.5">
+                          <span className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 align-middle text-[11px] font-medium leading-[18px] [@container(min-width:800px)]:gap-1.5 [@container(min-width:800px)]:px-2 [@container(min-width:800px)]:text-xs ${statusColor} ${ticket.settled ? "bg-[#bbc3d8]/10" : "bg-[#6debb7]/10"}`}>
+                            {ticket.settled
+                              ? <Check aria-hidden="true" className="h-3 w-3" strokeWidth={2.5}/>
+                              : <span aria-hidden="true" className="mx-[3px] h-1.5 w-1.5 rounded-full bg-current"/>}
+                            {status}
+                          </span>
+                        </td>
+                        <td className="hidden font-semibold [@container(min-width:460px)]:table-cell">{principal}</td>
+                        <td className="text-center text-[#c2cce3] [@container(max-width:300px)]:!px-0.5">
+                          <span className="hidden [@container(min-width:460px)]:inline">{days}</span>
+                          <span className="whitespace-nowrap tracking-tight [@container(min-width:460px)]:hidden">{ticket.currentDay}/{active.config.lockDays}</span>
+                          <span className={`mt-0.5 block text-[10px] leading-4 [@container(min-width:300px)]:text-[11px] [@container(min-width:620px)]:hidden ${statusColor}`}>{status}</span>
+                        </td>
+                        <td>{formatAmount(ticket.locked, tokenDecimals, 5)}</td>
+                        <td className={ticket.unclaimedPrincipal > 0n ? "font-semibold text-[#86d4ff]" : "text-[#aeb6ce]"}>
+                          {formatAmount(ticket.unclaimedPrincipal, tokenDecimals, 5)}
+                        </td>
+                      </tr>
+                      {expanded ? (
+                        <tr className="border-t border-white/10 bg-[#080a17]/60">
+                          <td colSpan={6} className="p-3 text-left">
+                            <dl className="grid gap-3 text-xs [@container(min-width:420px)]:grid-cols-3 [@container(max-width:419px)]:[&>div]:flex [@container(max-width:419px)]:[&>div]:flex-wrap [@container(max-width:419px)]:[&>div]:items-baseline [@container(max-width:419px)]:[&>div]:justify-between [@container(max-width:419px)]:[&_dd]:mt-0">
+                              <div><dt className="text-[#abb6ce]">{t("tickets.unreleasedWeight")}</dt><dd className="mt-1">{formatAmount(ticket.weight,tokenDecimals+4,8)} {tokenSymbol}</dd></div>
+                              <div><dt className="text-[#abb6ce]">{t("silver.released")}</dt><dd className="mt-1">{formatAmount(ticket.unlocked,tokenDecimals,8)} {tokenSymbol}</dd></div>
+                              <div><dt className="text-[#abb6ce]">{t("silver.paid")}</dt><dd className="mt-1">{formatAmount(ticket.principalClaimed,tokenDecimals,8)} {tokenSymbol}</dd></div>
+                            </dl>
+                          </td>
+                        </tr>
+                      ) : null}
+                    </Fragment>
                   );
                 })}
-              </div>
-            )}
-
-            {active.ticketPageMeta.total > 0 ? (() => {
-              const displayedPage = Math.floor(active.ticketPageMeta.offset / TICKETS_PAGE_SIZE);
-              const totalPages = Math.max(1, Math.ceil(active.ticketPageMeta.total / TICKETS_PAGE_SIZE));
-              return (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] pt-3 text-xs text-[#a5a7c8]">
-                <span className="tabular-nums">
-                  {t("tickets.pageMeta", undefined, {
-                    total: active.ticketPageMeta.total,
-                    page: displayedPage + 1,
-                    pages: totalPages,
-                  })}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={loadingPage || displayedPage <= 0}
-                    onClick={() => void handleTicketPageChange(0)}
-                    className={presetChipBtn}
-                  >
-                    {t("tickets.firstPage")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={loadingPage || displayedPage <= 0}
-                    onClick={() => void handleTicketPageChange(displayedPage - 1)}
-                    className={presetChipBtn}
-                  >
-                    {t("tickets.prevPage")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={loadingPage || !active.ticketPageMeta.hasMore}
-                    onClick={() => void handleTicketPageChange(displayedPage + 1)}
-                    className={presetChipBtn}
-                  >
-                    {t("tickets.nextPage")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={loadingPage || !active.ticketPageMeta.hasMore}
-                    onClick={() => void handleTicketPageChange(totalPages - 1)}
-                    className={presetChipBtn}
-                  >
-                    {t("tickets.lastPage")}
-                  </button>
-                </div>
-              </div>
-              );
-            })() : null}
-          </div>
-
-          {/* RIGHT: My Dividends + Optional Referral Rewards */}
-          <div className="flex min-w-0 flex-col gap-4">
-            <div className={`${glassPanel} p-4 lg:p-5`}>
-              <div>
-                <h3 className={sectionTitle}>{t("dividends.title")}</h3>
-                <div className={`${glassSubtle} mt-3 p-3.5`}>
-                  <div className="flex flex-nowrap items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <h4 className="truncate text-xs font-medium text-[#c0c2e0]">{t("dividends.claimable")}</h4>
-                      <p
-                        className="mt-1.5 flex min-w-0 flex-nowrap items-baseline gap-1.5 tabular-nums"
-                        title={`${formatAmount(totalClaimableDividends, active.quoteDecimals, 4)} ${active.quoteSymbol}`}
-                      >
-                        <span className="min-w-0 truncate whitespace-nowrap text-xl font-semibold leading-none tracking-tight text-white sm:text-2xl">
-                          {formatCompactAmount(totalClaimableDividends, active.quoteDecimals, 4)}
-                        </span>
-                        <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#7dd3fc]">{active.quoteSymbol}</span>
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={baseWriteDisabled || claimableDividendIds.length === 0}
-                      onClick={() => void handleClaimDividends()}
-                      className={`${compactPearlBtn} whitespace-nowrap`}
-                    >
-                      {busyAction === "claimDividends" ? (
-                        <>
-                          <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                          {getBusyButtonLabel("claimDividends")}
-                        </>
-                      ) : (
-                        <>
-                          {t("dividends.claimBtn")}
-                          <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  {renderActionFeedback("claimDividends")}
-                </div>
-              </div>
-
-              <dl className="mt-4 grid grid-cols-3 gap-2.5 border-t border-white/[0.10] pt-3.5 sm:gap-3">
-                <div className="min-w-0">
-                  <dt className="truncate text-xs font-medium text-[#a5a7c8]">{t("dividends.myWeight")}</dt>
-                  <dd
-                    className="mt-1.5 flex min-w-0 flex-nowrap items-baseline gap-1 tabular-nums"
-                    title={`${formatAmount(totalMyWeight / BPS_DENOM, tokenDecimals, 0)} ${tokenDisplayUnit}`}
-                  >
-                    <span className="min-w-0 truncate whitespace-nowrap text-sm font-semibold text-white sm:text-base">
-                      {formatCompactAmount(totalMyWeight / BPS_DENOM, tokenDecimals, 0)}
-                    </span>
-                    <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[#c0c2e0]">{tokenDisplayUnit}</span>
-                  </dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="truncate text-xs font-medium text-[#a5a7c8]">{t("dividends.sharePct")}</dt>
-                  <dd className="mt-1.5 truncate whitespace-nowrap text-sm font-semibold tabular-nums text-[#7dd3fc] sm:text-base">{mySharePct}%</dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="truncate text-xs font-medium text-[#a5a7c8]">{t("dividends.claimedTotal")}</dt>
-                  <dd
-                    className="mt-1.5 flex min-w-0 flex-nowrap items-baseline gap-1 tabular-nums"
-                    title={`${formatAmount(active.userDividendClaimed, active.quoteDecimals, 4)} ${active.quoteSymbol}`}
-                  >
-                    <span className="min-w-0 truncate whitespace-nowrap text-sm font-semibold text-white sm:text-base">
-                      {formatCompactAmount(active.userDividendClaimed, active.quoteDecimals, 2)}
-                    </span>
-                    <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[#c0c2e0]">{active.quoteSymbol}</span>
-                  </dd>
-                </div>
-              </dl>
-            </div>
-
-            {referralEnabled ? (
-              <div className={`${glassPanel} space-y-3 p-4 lg:p-5`}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className={sectionTitle}>
-                    {t("referral.title", undefined, {
-                      g1: formatBpsPercent(active.config.referralGen1Bps),
-                      g2: formatBpsPercent(active.config.referralGen2Bps),
-                    })}
-                  </h3>
-                  <StatusBadge tone={active.userIsQualifiedInviter ? "success" : "neutral"}>
-                    {active.userIsQualifiedInviter ? t("badges.qualifiedInviter") : t("badges.unqualifiedInviter")}
-                  </StatusBadge>
-                </div>
-
-                <div className={`${glassSubtle} flex flex-nowrap items-center justify-between gap-3 px-3.5 py-3`}>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs text-[#c0c2e0]">{t("referral.pending")}</div>
-                    <div
-                      className="mt-1 flex min-w-0 flex-nowrap items-baseline gap-1 text-lg font-semibold tabular-nums text-white"
-                      title={`${formatAmount(active.userReferralPending, tokenDecimals, 0)} ${tokenDisplayUnit}`}
-                    >
-                      <span className="min-w-0 truncate whitespace-nowrap">
-                        {formatCompactAmount(active.userReferralPending, tokenDecimals, 0)}
-                      </span>
-                      <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[#c0c2e0]">{tokenDisplayUnit}</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={baseWriteDisabled || active.userReferralPending <= 0n || referralClaimBlocked}
-                    onClick={() => void handleClaimReferral()}
-                    className={`${compactPearlBtn} whitespace-nowrap`}
-                  >
-                    {busyAction === "claimReferral" ? (
-                      <>
-                        <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                        {getBusyButtonLabel("claimReferral")}
-                      </>
-                    ) : (
-                      <>
-                        {t("referral.claimBtn")}
-                        <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      </>
-                    )}
-                  </button>
-                </div>
-                {renderActionFeedback("claimReferral")}
-
-                {referralClaimBlocked ? (
-                  <p className="text-xs text-amber-300">{t("referral.poolEmptyHint")}</p>
-                ) : active.userReferralIsPartial ? (
-                  <p className="text-xs text-[#7dd3fc]">
-                    {t("referral.partialHint", undefined, {
-                      amount: formatCompactAmount(active.userReferralClaimableNow, tokenDecimals, 0),
-                      symbol: tokenDisplayUnit,
-                    })}
-                  </p>
-                ) : null}
-
-                <dl className="grid grid-cols-2 gap-2.5 border-t border-white/[0.10] pt-3.5 sm:grid-cols-4 sm:gap-3">
-                  <div className="min-w-0">
-                    <dt className="truncate text-xs font-medium text-[#a5a7c8]">{t("referral.directCount")}</dt>
-                    <dd className="mt-1.5 truncate whitespace-nowrap text-sm font-semibold tabular-nums text-white sm:text-base">
-                      {active.userDirectChildCount}
-                    </dd>
-                  </div>
-                  <div className="min-w-0">
-                    <dt className="truncate text-xs font-medium text-[#a5a7c8]">{t("referral.indirectCount")}</dt>
-                    <dd className="mt-1.5 truncate whitespace-nowrap text-sm font-semibold tabular-nums text-white sm:text-base">
-                      {active.userIndirectChildCount}
-                    </dd>
-                  </div>
-                  <div className="min-w-0">
-                    <dt className="truncate text-xs font-medium text-[#a5a7c8]">{t("referral.claimedTotal")}</dt>
-                    <dd
-                      className="mt-1.5 flex min-w-0 flex-nowrap items-baseline gap-1 tabular-nums"
-                      title={`${formatAmount(active.userReferralPaid, tokenDecimals, 0)} ${tokenDisplayUnit}`}
-                    >
-                      <span className="min-w-0 truncate whitespace-nowrap text-sm font-semibold text-[#f0abfc] sm:text-base">
-                        {formatCompactAmount(active.userReferralPaid, tokenDecimals, 0)}
-                      </span>
-                      <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[#c0c2e0]">{tokenDisplayUnit}</span>
-                    </dd>
-                  </div>
-                  <div className="min-w-0">
-                    <dt className="truncate text-xs font-medium text-[#a5a7c8]">{t("referral.poolTokens")}</dt>
-                    <dd
-                      className="mt-1.5 flex min-w-0 flex-nowrap items-baseline gap-1 tabular-nums"
-                      title={`${formatAmount(active.referralPool, tokenDecimals, 0)} ${tokenDisplayUnit}`}
-                    >
-                      <span className="min-w-0 truncate whitespace-nowrap text-sm font-semibold text-white sm:text-base">
-                        {formatCompactAmount(active.referralPool, tokenDecimals, 0)}
-                      </span>
-                      <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[#c0c2e0]">{tokenDisplayUnit}</span>
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-            ) : null}
-          </div>
-        </section>
-
-        {/* 5. Collapsible Voluntary Contributions */}
-        <section aria-label={t("inject.title")} className="min-w-0">
-          <div className={`overflow-hidden ${glassPanel}`}>
-            <h3>
-              <button
-                id={`${injectId}-toggle`}
-                type="button"
-                aria-expanded={injectOpen}
-                aria-controls={`${injectId}-panel`}
-                className="flex min-h-[3.25rem] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#a78bfa] sm:px-5"
-                onClick={() => setInjectOpen((open) => !open)}
-              >
-                <span className={sectionTitle}>{t("inject.title")}</span>
-                <ChevronDown
-                  className={`h-4 w-4 shrink-0 text-[#c7c9e6] motion-safe:transition-transform ${injectOpen ? "rotate-180" : ""}`}
-                  aria-hidden="true"
-                />
-              </button>
-            </h3>
-
-            {injectOpen ? (
-              <div id={`${injectId}-panel`} aria-labelledby={`${injectId}-toggle`} className="border-t border-white/[0.12]">
-                <div
-                  role="tablist"
-                  aria-label={t("inject.title")}
-                  className={`grid grid-cols-1 divide-y divide-white/[0.10] bg-[#090a18]/70 sm:divide-x sm:divide-y-0 ${
-                    injectTabs.length >= 5
-                      ? "sm:grid-cols-3 lg:grid-cols-5"
-                      : injectTabs.length === 4
-                        ? "sm:grid-cols-2 lg:grid-cols-4"
-                        : injectTabs.length === 2
-                          ? "sm:grid-cols-2"
-                          : "sm:grid-cols-3"
-                  }`}
-                >
-                  {injectTabs.map((tab) => (
-                    <button
-                      key={tab.key}
-                      role="tab"
-                      type="button"
-                      aria-selected={injectTarget === tab.key}
-                      onClick={() => setInjectTarget(tab.key)}
-                      className="flex min-h-11 min-w-0 items-center justify-center px-3 py-2.5 text-center text-sm font-medium leading-tight text-[#c7c9e6] transition-colors hover:bg-white/[0.06] hover:text-white aria-selected:bg-[#8b5cf6]/[0.18] aria-selected:font-semibold aria-selected:text-white aria-selected:shadow-[inset_0_-2px_#a78bfa] sm:px-4"
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-
-                <form
-                  className="space-y-3.5 border-t border-white/[0.12] bg-[#070815]/75 p-4 sm:p-5"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void handleInject();
-                  }}
-                >
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                    <p className="min-w-0 text-sm leading-relaxed text-[#e2e3f8]">{injectDescription}</p>
-                    <p
-                      className="shrink-0 whitespace-nowrap text-right text-sm tabular-nums text-[#c0c2e0]"
-                      title={`${formatAmount(
-                        injectWalletBalance,
-                        injectTarget === "trigger" ? 18 : active.quoteDecimals,
-                        4,
-                      )} ${injectUnit}`}
-                    >
-                      {t("inject.walletBal")}{" "}
-                      <span className="font-semibold text-white">
-                        {formatCompactAmount(
-                          injectWalletBalance,
-                          injectTarget === "trigger" ? 18 : active.quoteDecimals,
-                          4,
-                        )}{" "}
-                        {injectUnit}
-                      </span>
-                    </p>
-                  </div>
-
-                  {injectBlockError ? (
-                    <p className="text-xs text-amber-300">{injectBlockError}</p>
+              </tbody>
+            </table>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pt-3 text-xs text-[#abb6ce]">
+              <span className="inline-flex items-center gap-1.5 text-[11px] [@container(min-width:350px)]:text-xs">
+                <Info aria-hidden="true" className="hidden h-3.5 w-3.5 shrink-0 [@container(min-width:300px)]:inline"/>{t("silver.keepQuota")}
+              </span>
+              {total > 0 ? (
+                <nav aria-label={t("tickets.pagination")} className="ml-auto flex min-w-0 flex-wrap items-center gap-1">
+                  {pageCount > 2 ? (
+                    <button type="button" className={pageButton} disabled={pageBusy || !offset}
+                      onClick={() => void handleTicketPageChange(0)}>{t("tickets.firstPage")}</button>
                   ) : null}
-
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-stretch">
-                    <div className="flex min-h-12 items-center gap-2 rounded-xl border border-white/[0.18] bg-[#050610]/80 px-3.5 focus-within:border-[#a78bfa]/70">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        autoComplete="off"
-                        value={injectInput}
-                        onChange={(e) => setInjectInput(e.currentTarget.value)}
-                        placeholder="0"
-                        className="min-h-12 min-w-0 flex-1 bg-transparent text-base tabular-nums text-white outline-none placeholder:text-[#7e81a3] sm:text-lg"
-                      />
-                      <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
-                        {PRESET_PERCENTS.map((pct) => (
-                          <button key={pct} type="button" onClick={() => setInjectByPercent(pct)} className={presetChipBtn}>
-                            {pct === 100 ? t("actions.percent100") : `${pct}%`}
-                          </button>
-                        ))}
-                      </div>
-                      <span className="shrink-0 border-l border-white/[0.14] pl-2.5 text-right text-sm font-semibold text-[#c4b5fd]">
-                        {injectUnit}
-                      </span>
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={injectDisabled}
-                      className={`${compactPearlBtn} min-h-12 w-full px-6 md:w-auto md:min-w-[11rem]`}
-                    >
-                      {busyAction === "inject" ? (
-                        <>
-                          <RefreshCw className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-                          {getBusyButtonLabel("inject")}
-                        </>
-                      ) : (
-                        <>
-                          <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                          {injectNeedsApproval ? t("inject.approve") : t("inject.submit")}
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  {renderActionFeedback("inject")}
-                </form>
-              </div>
-            ) : null}
+                  <button type="button" className={pageButton} aria-label={t("tickets.prevPage")}
+                    disabled={pageBusy || !offset} onClick={() => void handleTicketPageChange(Math.max(0, offset - pageSize))}>
+                    <ChevronLeft className="h-4 w-4" aria-hidden="true"/>
+                  </button>
+                  <span aria-live="polite" aria-atomic="true" className="flex min-w-0 items-center justify-center gap-1 tabular-nums text-[#f3f5ff]">
+                    {loadingPage ? <RefreshCw className="h-4 w-4 motion-safe:animate-spin" aria-label={t("reader.loading")}/> :
+                      <><span className="sr-only">{t("tickets.pageNumber", undefined, {page: pageNumber, pages: pageCount})}</span>
+                        <span aria-hidden="true" className="inline-flex items-center gap-2 text-[13px] text-[#abb6ce]">
+                          <strong className="font-semibold text-white">{pageNumber}</strong>
+                          <span className="text-[#909db8]">/</span>{pageCount}
+                        </span>
+                      </>}
+                  </span>
+                  <button type="button" className={pageButton} aria-label={t("tickets.nextPage")}
+                    disabled={pageBusy || !hasMore} onClick={() => void handleTicketPageChange(nextOffset)}>
+                    <ChevronRight className="h-4 w-4" aria-hidden="true"/>
+                  </button>
+                  {pageCount > 2 ? (
+                    <button type="button" className={pageButton} disabled={pageBusy || !hasMore}
+                      onClick={() => void handleTicketPageChange((pageCount - 1) * pageSize)}>{t("tickets.lastPage")}</button>
+                  ) : null}
+                </nav>
+              ) : null}
+            </div>
+            {pageError ? <p role="alert" className="mt-2 text-xs text-[#ffc6bd]">{t("tickets.pageError")}</p> : null}
           </div>
         </section>
-
-        {/* Compact Contract Footer */}
-        <div className="flex flex-wrap items-center gap-4 border-t border-white/[0.10] pt-3 text-xs text-[#a5a7c8]">
-          <span>
-            {t("labels.vault")}: <AddressLink address={context.vaultAddress} explorerBaseUrl={context.explorerBaseUrl} />
-          </span>
-          <span>
-            {t("labels.token")}:{" "}
-            <AddressLink address={context.tokenAddress} explorerBaseUrl={context.explorerBaseUrl} label={tokenSymbol} />
-          </span>
+        <div data-section="personal" className="flex min-w-0 flex-col gap-4 [@container(min-width:960px)]:col-start-2 [@container(min-width:960px)]:row-start-1">
+          <div data-panel="account" className="grid min-w-0 gap-4">
+            <section aria-label={t("dividends.title")} className={summaryPanel}>
+              <h3 className={sectionHeading}>{t("dividends.title")}</h3>
+              {renderClaim(dividendClaim)}
+              <dl className={`${metrics} grid-cols-[1.24fr_1fr_1fr] [@container(min-width:400px)]:grid-cols-3`}>
+                {metric(t("dividends.myWeight"), formatAmount(totalMyWeight, tokenDecimals + 4, 4), tokenSymbol)}
+                {metric(t("dividends.sharePct"), `${mySharePct}%`, "", undefined, vaultInk.dividend)}
+                {metric(t("dividends.claimedTotal"), formatAmount(active.userDividendClaimed, active.quoteDecimals, 6), active.quoteSymbol)}
+              </dl>
+            </section>
+          </div>
+          {referralEnabled ? (
+            <section data-panel="invites" aria-label={t("referral.heading")} className={summaryPanel}>
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <h3 className="flex min-w-0 flex-col gap-1 font-semibold text-[#f9f8ff] [@container(min-width:380px)]:flex-row [@container(min-width:380px)]:items-center [@container(min-width:380px)]:gap-2">
+                  <span className="text-base">{t("referral.heading")}</span>
+                  <span className={`text-xs font-medium ${vaultInk.referral} [@container(min-width:380px)]:text-sm`}>{t("referral.rates", undefined, {
+                    g1: formatBpsPercent(active.config.referralGen1Bps), g2: formatBpsPercent(active.config.referralGen2Bps),
+                  })}</span>
+                </h3>
+                <span className={`inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#080b19]/65 px-2 py-1 text-[11px] font-medium ${active.userIsQualifiedInviter ? "text-[#70e7ba]" : vaultInk.label}`}>
+                  <span className={active.userIsQualifiedInviter ? "h-1.5 w-1.5 rounded-full bg-[#94eac9]" : "h-1.5 w-1.5 rounded-full bg-[#aeb4ca]"} aria-hidden="true"/>
+                  {!hasAccount ? "—" : active.userIsQualifiedInviter ? t("badges.qualifiedInviter") : t("badges.unqualifiedInviter")}
+                </span>
+              </div>
+              {renderClaim(referralClaim)}
+              <dl className={`${metrics} grid-cols-2 [@container(min-width:390px)]:grid-cols-[0.8fr_0.8fr_1.2fr_1.2fr]`}>
+                {metric(t("referral.directCount"), String(active.userDirectChildCount))}
+                {metric(t("referral.indirectCount"), String(active.userIndirectChildCount))}
+                {metric(t("referral.claimedTotal"), formatAmount(active.userReferralPaid,tokenDecimals,5), tokenSymbol, undefined, vaultInk.referral)}
+                {metric(t("referral.poolTokens"), tokenText(active.referralPool), tokenSymbol, undefined, "text-white", true)}
+              </dl>
+              <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#abb6ce]">
+                <span>{t("silver.inviter")}</span>
+                {active.userInviter && active.userInviter !== ZERO_ADDRESS ? (
+                  <AddressLink address={active.userInviter} explorerBaseUrl={context.explorerBaseUrl}/>
+                ) : <span className="font-medium text-[#f3f5ff]">{hasAccount ? t("referral.unbound") : "—"}</span>}
+              </div>
+            </section>
+          ) : null}
         </div>
       </div>
 
-      {/* Clean Institutional Pro Desk Backdrop (pure CSS micro-dot grid & whisper-subtle top light wash, zero flashy animation) */}
-      <InstitutionalDeskBackdrop />
+      <section data-section="inject" aria-label={t("inject.title")} className={`${glassCard} mt-4 overflow-hidden lg:mt-5`}>
+        <h3>
+          <button type="button" aria-expanded={fundingOpen} aria-controls={`${injectId}-funding`}
+            onClick={()=>{ if (fundingOpen && busyAction === "inject") activityRef.current += 1; setFundingOpen(!fundingOpen); }}
+            className="flex min-h-[52px] w-full min-w-0 items-center justify-between gap-3 px-3 text-left hover:bg-white/[0.05] sm:px-4 lg:px-5">
+            <span className={sectionHeading}>{t("inject.title")}</span>
+            <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${fundingOpen ? "rotate-180" : ""}`} aria-hidden="true"/>
+          </button>
+        </h3>
+        <div id={`${injectId}-funding`} hidden={!fundingOpen}>
+          <div role="tablist" aria-label={t("panel.destination")} className="flex min-w-0 flex-wrap divide-x divide-white/15 border-y border-white/15 bg-[#070a19]/45">
+            {injectTabs.map(tab=>(
+              <button key={tab.key} id={`${injectId}-tab-${tab.key}`} role="tab" type="button"
+                aria-selected={injectTarget === tab.key} aria-controls={`${injectId}-form`}
+                onClick={()=>{
+                  if (tab.key === injectTarget) return;
+                  if (busyAction === "inject") activityRef.current += 1;
+                  setInjectTarget(tab.key);
+                  setInjectInput("");
+                  if (actionError?.action === "inject") setActionError(null);
+                }}
+                className={`min-h-11 min-w-0 flex-1 basis-[45%] px-2 py-2 text-[13px] font-medium transition-colors hover:bg-white/10 aria-selected:bg-white/[0.08] aria-selected:shadow-[inset_0_-2px_currentColor] sm:basis-0 sm:text-sm ${injectTarget === tab.key ? vaultInk[tab.key === "trigger" ? "buyback" : tab.key] : vaultInk.label}`}>
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          <form id={`${injectId}-form`} role="tabpanel" aria-labelledby={`${injectId}-tab-${injectTarget}`}
+            className="min-w-0 bg-[#060918]/50 p-3 sm:p-4 lg:p-5"
+            onSubmit={event => {
+              event.preventDefault();
+              if (!injectDisabled) void handleInject();
+            }}>
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-2 text-[13px] text-[#becae1] sm:text-sm">
+              <p aria-live="polite">{injectDescription}</p>
+              <span>{t("inject.walletBal")} <strong className="font-semibold tabular-nums text-white">{hasAccount ? formatAmount(injectWalletBalance, injectTarget === "trigger" ? 18 : active.quoteDecimals, 8) : "—"} {injectUnit}</strong></span>
+            </div>
+            <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 rounded-xl border border-white/30 bg-[#080913]/70 px-3 pb-2 focus-within:border-white/60 sm:pb-0">
+                <label className="sr-only" htmlFor={injectId}>{t("silver.amount")}</label>
+                <input id={injectId} disabled={busyAction === "inject"} type="text" inputMode="decimal" autoComplete="off"
+                  value={injectInput} onChange={(e) => setInjectInput(e.currentTarget.value)}
+                  placeholder="0" className="min-h-12 w-0 min-w-0 flex-1 border-0 bg-transparent p-0 text-lg font-semibold tabular-nums text-white outline-none placeholder:text-[#9faac5]" />
+                <div className="order-last grid w-full grid-cols-4 gap-1.5 sm:order-none sm:flex sm:w-auto">
+                  {PRESET_PERCENTS.map(pct => (
+                    <button key={pct} type="button" disabled={busyAction === "inject"} onClick={() => setInjectByPercent(pct)} className={`${presetChipBtn} border-white/20 bg-white/[0.065] text-[#f4f3ff] hover:border-white/50 hover:bg-white/15`}>
+                      {pct === 100 ? t("actions.percent100") : `${pct}%`}
+                    </button>
+                  ))}
+                </div>
+                <span className="max-w-[35%] border-l border-white/20 pl-2.5 text-sm font-semibold text-[#b3bfd9]">{injectUnit}</span>
+              </div>
+              <button type="submit" disabled={injectDisabled} className={`${actionButton} min-h-12 w-full gap-1.5 rounded-xl px-3 text-sm md:min-w-44`}>
+                  {busyAction === "inject" ? (
+                    <>
+                      <RefreshCw className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                      {getBusyButtonLabel("inject")}
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      {injectNeedsApproval ? t("inject.approve") : t("inject.submit")}
+                    </>
+                  )}
+                </button>
+            </div>
+            <p role="status" className="mt-2 text-[13px] text-[#ffdbb0] empty:hidden">
+              {injectBlockError || (injectInput.trim() && parsedInjectAmount <= 0n ? t("errors.amountRequired") : null)}
+            </p>
+            {renderActionFeedback("inject")}
+          </form>
+        </div>
+      </section>
+
+        {!usingPreviewData && context.extraConfig?.previewFixture !== true ? (
+          <div className="flex flex-wrap items-center gap-4 border-t border-white/[0.10] pt-3 text-xs text-[#bcb8d3]">
+            <span>
+              {t("labels.vault")} <AddressLink address={context.vaultAddress} explorerBaseUrl={context.explorerBaseUrl} />
+            </span>
+            <span>
+              {t("labels.token")} <AddressLink address={context.tokenAddress} explorerBaseUrl={context.explorerBaseUrl} label={tokenSymbol} />
+            </span>
+          </div>
+        ) : null}
+      </> : null}
+      </div>
     </article>
   );
 }

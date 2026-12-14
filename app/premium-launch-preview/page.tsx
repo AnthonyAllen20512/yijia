@@ -59,8 +59,8 @@ export default function PremiumLaunchConfigLocalPreviewPage() {
         <div className="mx-auto flex max-w-[1040px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <span className="text-sm font-bold tracking-wider text-[#D0FF00]">FLAP</span>
-            <span className="text-xs text-[#94a3b8]">
-              PremiumCurveFactory v2.4 · Launch Config Preview
+            <span className="text-xs text-[#c7d3eb]">
+              {locale === "zh" ? "溢价锁仓金库 · 发币配置" : "Premium Lock-up Vault · Launch Config"}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -82,19 +82,6 @@ export default function PremiumLaunchConfigLocalPreviewPage() {
       </header>
 
       <div className="mx-auto w-full max-w-[1040px] space-y-5 px-4 py-6 sm:px-6 sm:py-8">
-        <div className="space-y-2">
-          <h1 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">
-            {locale === "zh"
-              ? "Factory 发币配置面预览（PremiumCurveFactory 12 字段 Schema）"
-              : "Factory Launch Config Preview (PremiumCurveFactory 12-Field Schema)"}
-          </h1>
-          <p className="text-xs leading-5 text-[#94a3b8] sm:text-sm">
-            {locale === "zh"
-              ? "当前使用本地合约 vaultDataSchema() 的完整 12 字段定义进行实时预览；PremiumCurveFactory 部署上链并在 manifest.json 填入真实地址后，/premium-lock-vault?surface=launch-config 将直接读取链上 Schema。"
-              : "Using the exact 12-field vaultDataSchema() from PremiumCurveFactory.sol for local preview. Once deployed and bound in manifest.json, /premium-lock-vault?surface=launch-config reads the live on-chain schema directly."}
-          </p>
-        </div>
-
         <div
           data-vault-e2e-scope="vault-preview"
           data-launch-config-preview="true"

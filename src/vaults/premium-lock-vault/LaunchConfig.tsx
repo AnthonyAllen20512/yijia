@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Flame, Layers, Lock, Pause, Play, ShieldCheck, Users } from "lucide-react";
+import { Flame, Layers, Lock, Pause, Play, Users } from "lucide-react";
 import { parseUnits } from "viem";
 import type { VaultLaunchConfigComponentProps, VaultLaunchConfigSummaryItem } from "@/src/sdk";
 import { ZERO_ADDRESS, isValidAddress } from "@/src/sdk";
-import { Alert, StatusBadge } from "@/src/ui";
+import { StatusBadge } from "@/src/ui";
 
 const BPS_TOTAL = 10_000;
 const MAX_REFERRAL_TIER_BPS = 5_000; // 50% max per individual tier (Gen-1 & Gen-2 each 0% - 50%)
@@ -1404,55 +1404,6 @@ export default function PremiumLockVaultLaunchConfig({
             </div>
           </section>
         </div>
-
-        {/* Factory Token Policy + Validation Status */}
-        <section className={glassSection}>
-          <div className="space-y-3 p-4 sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className={`h-4 w-4 ${vaultInk.buyback}`} aria-hidden="true" />
-                <h3 className="text-[15px] font-semibold tracking-wide text-white sm:text-base">
-                  {t("launchConfig.sections.policy.title")}
-                </h3>
-              </div>
-              <div className="flex flex-wrap gap-1.5 text-xs">
-                <span className="rounded-full border border-white/[0.18] bg-white/[0.08] px-2.5 py-0.5 font-medium text-[#e9eefb]">
-                  {t("launchConfig.sections.policy.vaultMin")}
-                </span>
-                <span className="rounded-full border border-white/[0.18] bg-white/[0.08] px-2.5 py-0.5 font-medium text-[#e9eefb]">
-                  {t("launchConfig.sections.policy.noNativeDividend")}
-                </span>
-                <span className="rounded-full border border-white/[0.18] bg-white/[0.08] px-2.5 py-0.5 font-medium text-[#e9eefb]">
-                  {t("launchConfig.sections.policy.taxVersion")}
-                </span>
-              </div>
-            </div>
-
-            {!evaluation.isValid ? (
-              <Alert tone="warning">
-                <ul className="list-disc space-y-1 pl-4 text-xs leading-5">
-                  {evaluation.errors.map((err, idx) => (
-                    <li key={`${idx}-${err}`}>{err}</li>
-                  ))}
-                </ul>
-              </Alert>
-            ) : (
-              <div className="space-y-3">
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                  {evaluation.summary.map((item) => (
-                    <div key={item.label} className={`${subPanel} px-3.5 py-2.5`}>
-                      <div className="text-xs text-[#c7d3eb]">{item.label}</div>
-                      <div className="mt-0.5 truncate text-[13px] font-semibold tabular-nums text-white">
-                        {item.value}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <Alert tone="info">{t("launchConfig.notices.hostEncoding")}</Alert>
-              </div>
-            )}
-          </div>
-        </section>
       </div>
     </div>
   );

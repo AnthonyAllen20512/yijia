@@ -20,7 +20,7 @@ import { oracleErrorAbi, premiumReaderAbi, premiumVaultAbi } from "./VaultABI";
 
 // These are the two fixed external contracts declared in manifest.match.bindings.
 const BSC_READER = "0x00f469c5fee0504457fbf85fc7b4433edcfa8bb7";
-const BSC_TESTNET_READER = "0x1A2Dc125FB57913c5e7A0B4c4682311F319a2360";
+const BSC_TESTNET_READER = "0xD12a49574E313BfCCD70EDA1912Cb7837239eeA1";
 
 function resolvePremiumReader(context: FlapVaultSdk["context"]) {
   const { chainId, factoryAddress, manifest } = context;
@@ -608,6 +608,17 @@ function formatCompactAmount(value: bigint, decimals: number, visibleDecimals = 
     const intPart = whole.slice(0, -6);
     const fracPart = whole.slice(-6, -4).replace(/0+$/, "");
     return fracPart ? `${intPart}.${fracPart}M` : `${intPart}M`;
+  }
+  if (whole.length >= 6) {
+    const intPart = whole.slice(0, -3);
+    const fracPart = whole.slice(-3, -1).replace(/0+$/, "");
+    return fracPart ? `${intPart}.${fracPart}K` : `${intPart}K`;
+  }
+  if (whole.length >= 4) {
+    return formatAmount(value, decimals, Math.min(visibleDecimals, 2));
+  }
+  if (whole.length >= 2) {
+    return formatAmount(value, decimals, Math.min(visibleDecimals, 2));
   }
   return formatAmount(value, decimals, visibleDecimals);
 }
@@ -2554,21 +2565,23 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
   const stats = active.stats;
   const quoteText = (value: bigint) => formatAmount(value, active.quoteDecimals, 6);
+  const quoteCompact = (value: bigint) => formatCompactAmount(value, active.quoteDecimals, 6);
   const tokenText = (value: bigint) => formatAmount(value, tokenDecimals, 4);
+  const tokenCompact = (value: bigint) => formatCompactAmount(value, tokenDecimals, 4);
   const prettyCount = (value: bigint) => formatAmount(value, 0, 0);
   // Only tokens bought by the scheduled buyback go into this total.
   // Premium redemptions and the invitation pool have independent counters.
   const bought = stats ? stats.revenue.buybackBurned + stats.revenue.buybackDistributed : null;
   const overview = [
-    { tone: vaultInk.stake, label: t("vault.staked"), value: stats ? tokenText(stats.totals.locked) : "—", unit: tokenSymbol },
-    { tone: vaultInk.dividend, label: t("vault.paid"), value: stats ? quoteText(stats.totals.dividendPaid) : "—", unit: active.quoteSymbol },
-    { tone: vaultInk.referral, label: t("vault.referralPaid"), value: stats ? tokenText(stats.totals.referralPaid) : "—", unit: tokenSymbol },
-    { tone: vaultInk.buyback, label: t("vault.bought"), value: bought === null ? "—" : tokenText(bought), unit: tokenSymbol },
+    { tone: vaultInk.stake, label: t("vault.staked"), value: stats ? tokenCompact(stats.totals.locked) : "—", full: stats ? tokenText(stats.totals.locked) : "—", unit: tokenSymbol },
+    { tone: vaultInk.dividend, label: t("vault.paid"), value: stats ? quoteCompact(stats.totals.dividendPaid) : "—", full: stats ? quoteText(stats.totals.dividendPaid) : "—", unit: active.quoteSymbol },
+    { tone: vaultInk.referral, label: t("vault.referralPaid"), value: stats ? tokenCompact(stats.totals.referralPaid) : "—", full: stats ? tokenText(stats.totals.referralPaid) : "—", unit: tokenSymbol },
+    { tone: vaultInk.buyback, label: t("vault.bought"), value: bought === null ? "—" : tokenCompact(bought), full: bought === null ? "—" : tokenText(bought), unit: tokenSymbol },
   ];
   // Three quote budgets and one project-token inventory. Referral quote is pending conversion.
   const poolItems = stats ? [
     {
-      key: "floor", tone: vaultInk.floor, label: t("pools.floor"), bps: active.config.floorFundBps, display: quoteText(active.floorBudget), unit: active.quoteSymbol,
+      key: "floor", tone: vaultInk.floor, label: t("pools.floor"), bps: active.config.floorFundBps, display: quoteCompact(active.floorBudget), fullDisplay: quoteText(active.floorBudget), unit: active.quoteSymbol,
       rows: [
         [t("vault.floorIn"), quoteText(stats.revenue.floorAllocated + stats.revenue.injectedFloor), active.quoteSymbol],
         [t("vault.redeemed"), tokenText(stats.totals.redeemedToken), tokenSymbol],
@@ -2577,7 +2590,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       ],
     },
     {
-      key: "dividend", tone: vaultInk.dividend, label: t("pools.dividend"), bps: active.config.dividendFundBps, display: quoteText(active.dividendBudget), unit: active.quoteSymbol,
+      key: "dividend", tone: vaultInk.dividend, label: t("pools.dividend"), bps: active.config.dividendFundBps, display: quoteCompact(active.dividendBudget), fullDisplay: quoteText(active.dividendBudget), unit: active.quoteSymbol,
       rows: [
         [t("vault.tickets"), prettyCount(stats.totalTickets), ""],
         [t("vault.returned"), tokenText(stats.totals.principalClaimed), tokenSymbol],
@@ -2587,7 +2600,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       ],
     },
     {
-      key: "buyback", tone: vaultInk.buyback, label: t("vault.buyback"), bps: active.config.buybackFundBps, display: quoteText(active.buybackBudget), unit: active.quoteSymbol,
+      key: "buyback", tone: vaultInk.buyback, label: t("vault.buyback"), bps: active.config.buybackFundBps, display: quoteCompact(active.buybackBudget), fullDisplay: quoteText(active.buybackBudget), unit: active.quoteSymbol,
       rows: [
         [t("vault.executions"),prettyCount(stats.revenue.buybackExecutions),""],
         [t("pools.buybackInterval"),t("labels.seconds", undefined, {sec: active.config.buyIntervalSeconds}),""],
@@ -2598,7 +2611,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       ],
     },
     {
-      key: "referral", tone: vaultInk.referral, label: t("pools.referral"), bps: active.config.referralFundBps, display: tokenText(active.referralPool), unit: tokenSymbol,
+      key: "referral", tone: vaultInk.referral, label: t("pools.referral"), bps: active.config.referralFundBps, display: tokenCompact(active.referralPool), fullDisplay: tokenText(active.referralPool), unit: tokenSymbol,
       rows: [
         [t("vault.bindings"), prettyCount(stats.totalBindings), ""],
         [t("vault.referralSpent"), quoteText(stats.revenue.referralQuoteSpent), active.quoteSymbol],
@@ -2623,10 +2636,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const premiumExtra = formatBpsPercent(active.config.premiumExtraBps);
   const actionSummary = [
     actionTab === "stake"
-      ? {label: t("silver.locked"), tone: "text-white", value: balanceText.length > 14 ? formatCompactAmount(myLocked, tokenDecimals, 4) : balanceText, full: balanceText, raw: myLocked}
-      : {label: t("kpi.premiumPool"), tone: "text-white", value: quoteText(active.floorBudget), raw: active.floorBudget, pool: true},
-    {label: t("silver.principal"), tone: totalUnclaimedPrincipal > 0n ? vaultInk.stake : vaultInk.label, value: tokenText(totalUnclaimedPrincipal), raw: totalUnclaimedPrincipal},
-    {label: t("redeem.availableQuota"), tone: active.userQuotaAvailable > 0n ? vaultInk.floor : vaultInk.label, value: tokenText(active.userQuotaAvailable), raw: active.userQuotaAvailable, hint: true},
+      ? {label: t("silver.locked"), tone: "text-white", value: tokenCompact(myLocked), full: balanceText, raw: myLocked}
+      : {label: t("kpi.premiumPool"), tone: "text-white", value: quoteCompact(active.floorBudget), full: quoteText(active.floorBudget), raw: active.floorBudget, pool: true},
+    {label: t("silver.principal"), tone: totalUnclaimedPrincipal > 0n ? vaultInk.stake : vaultInk.label, value: tokenCompact(totalUnclaimedPrincipal), full: tokenText(totalUnclaimedPrincipal), raw: totalUnclaimedPrincipal},
+    {label: t("redeem.availableQuota"), tone: active.userQuotaAvailable > 0n ? vaultInk.floor : vaultInk.label, value: tokenCompact(active.userQuotaAvailable), full: tokenText(active.userQuotaAvailable), raw: active.userQuotaAvailable, hint: true},
   ];
   const operations = [
     {
@@ -2660,9 +2673,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     }
     return (
       <div className="min-w-0">
-        <dt className="text-[11px] font-medium leading-snug text-[#abb6ce] [@container(min-width:300px)]:text-xs">{label}</dt>
-        <dd title={`${full} ${unit}`} className={`mt-1.5 flex flex-wrap items-baseline gap-x-1 text-[13px] font-semibold leading-tight tabular-nums [@container(min-width:300px)]:text-sm [@container(min-width:400px)]:text-base ${tone}`}>
-          {value}{unit ? <span className="text-[11px] font-medium text-[#b3bfd9]">{unit}</span> : null}
+        <dt className="truncate text-[11px] font-medium leading-snug text-[#abb6ce] [@container(min-width:300px)]:text-xs">{label}</dt>
+        <dd title={unit ? `${full} ${unit}` : full} className={`mt-1.5 flex min-w-0 flex-nowrap items-baseline gap-x-1 text-[13px] font-semibold leading-tight tabular-nums [@container(min-width:300px)]:text-sm [@container(min-width:400px)]:text-base ${tone}`}>
+          <span className="min-w-0 truncate whitespace-nowrap">{value}</span>
+          {unit ? <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[#b3bfd9]">{unit}</span> : null}
         </dd>
       </div>
     );
@@ -2686,16 +2700,16 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     );
   }
   function renderClaim(item: (typeof claimItems)[number]) {
-    const pretty = hasAccount ? formatAmount(item.value, item.decimals, 6) : "—";
+    const pretty = hasAccount ? formatCompactAmount(item.value, item.decimals, 6) : "—";
     const full = hasAccount ? formatAmount(item.value, item.decimals, item.decimals) : "—";
     return (
       <div key={item.action} className="mt-3 min-w-0 rounded-lg border border-white/15 bg-[#050816]/50 p-3 [@container(min-width:450px)]:px-4">
         <div className="flex min-w-0 items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h4 className="mb-1 text-xs font-medium text-[#bdc9e2]">{item.label}</h4>
-            <p className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 tabular-nums" title={`${full} ${item.unit}`}>
-              <strong className={`text-xl font-semibold leading-snug tracking-tight [@container(min-width:450px)]:text-[23px] ${item.value > 0n ? item.tone : vaultInk.label}`}>{pretty}</strong>
-              <span className="text-xs font-medium text-[#b3bfd9]">{item.unit}</span>
+          <div className="min-w-0 flex-1">
+            <h4 className="mb-1 truncate text-xs font-medium text-[#bdc9e2]">{item.label}</h4>
+            <p className="flex min-w-0 flex-nowrap items-baseline gap-x-1.5 tabular-nums" title={`${full} ${item.unit}`}>
+              <strong className={`min-w-0 truncate whitespace-nowrap text-xl font-semibold leading-snug tracking-tight [@container(min-width:450px)]:text-[23px] ${item.value > 0n ? item.tone : vaultInk.label}`}>{pretty}</strong>
+              <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[#b3bfd9]">{item.unit}</span>
             </p>
           </div>
           {renderClaimButton(item)}
@@ -2891,12 +2905,12 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       <section data-section="vault" aria-label={t("vault.details")} className="mt-3 min-w-0 md:mt-4">
         <h3 className="sr-only">{t("vault.details")}</h3>
         <dl className={quadGrid}>
-          {overview.map(({label,value,unit,tone}) => (
+          {overview.map(({label,value,full,unit,tone}) => (
             <div key={label} className={`${glassCard} flex flex-col justify-start max-md:bg-[#080b1b]/30 px-2.5 py-3 [container-type:inline-size] min-[380px]:px-3 md:py-3.5 lg:px-4 lg:py-4 xl:px-5`}>
-              <dt className="text-xs font-medium text-[#c0cce3] lg:text-[13px]">{label}</dt>
-              <dd className="mt-2 flex min-w-0 flex-wrap items-baseline gap-x-1 gap-y-1 tabular-nums sm:gap-x-1.5">
-                <strong className={`text-[clamp(16px,calc(17cqi_-_6px),31px)] font-semibold leading-none tracking-[-0.035em] ${stats ? tone : vaultInk.label}`}>{value}</strong>
-                {stats ? <span className="text-[11px] font-medium text-[#b3bfd9] max-[365px]:basis-full sm:text-xs xl:text-sm">{unit}</span> : null}
+              <dt className="truncate text-xs font-medium text-[#c0cce3] lg:text-[13px]">{label}</dt>
+              <dd title={stats ? `${full} ${unit}` : undefined} className="mt-2 flex min-w-0 flex-nowrap items-baseline gap-x-1 tabular-nums sm:gap-x-1.5">
+                <strong className={`min-w-0 truncate whitespace-nowrap text-[clamp(16px,calc(16cqi_-_5px),30px)] font-semibold leading-none tracking-[-0.03em] ${stats ? tone : vaultInk.label}`}>{value}</strong>
+                {stats ? <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[#b3bfd9] sm:text-xs xl:text-sm">{unit}</span> : null}
               </dd>
             </div>
           ))}
@@ -2917,10 +2931,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                     <span className={`${railLight} ${pool.tone}`} style={{width: `${pool.bps/100}%`}} />
                   </span>
                   <span className="flex w-full min-w-0 items-center gap-1">
-                    <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-[11px] font-medium leading-tight text-[#b3bfd9]">
-                      <span className="sr-only lg:not-sr-only">{t("panel.balance")}</span>
-                      <strong className="text-[14px] font-semibold tracking-tight text-white tabular-nums min-[380px]:text-[17px] sm:text-lg lg:text-xl">{pool.display}</strong>
-                      <span>{pool.unit}</span>
+                    <span title={`${pool.fullDisplay} ${pool.unit}`} className="flex min-w-0 flex-1 flex-nowrap items-baseline gap-x-1 text-[11px] font-medium leading-tight text-[#b3bfd9]">
+                      <span className="sr-only shrink-0 whitespace-nowrap lg:not-sr-only">{t("panel.balance")}</span>
+                      <strong className="min-w-0 truncate whitespace-nowrap text-[14px] font-semibold tracking-tight text-white tabular-nums min-[380px]:text-[16px] sm:text-lg lg:text-xl">{pool.display}</strong>
+                      <span className="shrink-0 whitespace-nowrap">{pool.unit}</span>
                     </span>
                     <ChevronDown className={`ml-auto h-3.5 w-3.5 shrink-0 text-[#d2d7ec] transition-transform group-hover:text-white ${poolFocus === idx ? "rotate-180" : ""}`} aria-hidden="true"/>
                   </span>
@@ -2981,30 +2995,24 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           <div className="mx-3 border-b border-white/[0.16] py-3 min-[380px]:mx-4 sm:py-4 lg:mx-5">
             <dl aria-label={actionTab === "stake" ? t("account.locks") : t("silver.sell")}
               className="grid min-w-0 grid-cols-3 divide-x divide-white/15 text-center tabular-nums">
-              {actionSummary.map(({label, value, tone, hint, full, raw, pool}) => {
+              {actionSummary.map(({label, value, tone, hint, full, pool}) => {
                 const unit = pool ? active.quoteSymbol : tokenSymbol;
                 const visible = pool || hasAccount;
-                const compact = value.length > 9 ? formatCompactAmount(raw, pool ? active.quoteDecimals : tokenDecimals, 2) : value;
                 return (
-                  <div key={label} className="flex min-w-0 flex-col items-center gap-1 px-0.5 [@container(min-width:400px)]:gap-1.5 [@container(min-width:400px)]:px-2">
+                  <div key={label} className="flex min-w-0 flex-col items-center gap-1 px-1 [@container(min-width:400px)]:gap-1.5 [@container(min-width:400px)]:px-2">
                     <dt className="flex max-w-full items-center text-[11px] font-medium leading-4 text-[#abb6ce] [@container(min-width:310px)]:text-xs">
                       {hint ? (
                         <button type="button" aria-expanded={help === "quota"} aria-controls={`${injectId}-quota-help`}
                           onClick={() => setHelp(help === "quota" ? null : "quota")}
                           className="inline-flex min-w-0 items-center [@container(min-width:310px)]:gap-0.5 hover:text-white">
-                          {label}<CircleHelp className="h-3 w-3 shrink-0" aria-hidden="true"/>
+                          <span className="truncate">{label}</span><CircleHelp className="h-3 w-3 shrink-0" aria-hidden="true"/>
                         </button>
-                      ) : label}
+                      ) : <span className="truncate">{label}</span>}
                     </dt>
                     <dd title={visible ? `${full ?? value} ${unit}` : undefined}
-                      className={`flex max-w-full flex-wrap items-baseline justify-center gap-x-1 text-[13px] font-semibold leading-tight [overflow-wrap:anywhere] [@container(min-width:310px)]:text-sm [@container(min-width:440px)]:text-base [@container(min-width:580px)]:text-lg ${tone}`}>
-                      {!visible ? "—" : compact === value ? value : (
-                        <>
-                          <span className="[@container(min-width:540px)]:hidden">{compact}</span>
-                          <span className="hidden [@container(min-width:540px)]:inline">{value}</span>
-                        </>
-                      )}
-                      <span className="w-full text-[11px] font-medium leading-4 text-[#b3bfd9] [@container(min-width:440px)]:w-auto">{unit}</span>
+                      className={`flex max-w-full flex-nowrap items-baseline justify-center gap-x-1 text-[13px] font-semibold leading-tight [@container(min-width:310px)]:text-sm [@container(min-width:440px)]:text-base [@container(min-width:580px)]:text-lg ${tone}`}>
+                      <span className="min-w-0 truncate whitespace-nowrap">{!visible ? "—" : value}</span>
+                      <span className="shrink-0 whitespace-nowrap text-[11px] font-medium leading-4 text-[#b3bfd9]">{unit}</span>
                     </dd>
                   </div>
                 );
@@ -3039,10 +3047,13 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                         {t(staking ? "stake.amount" : "redeem.amount")}
                         <span className={`[overflow-wrap:anywhere] [@container(min-width:420px)]:hidden ${amountTone}`}>{tokenSymbol}</span>
                       </label>
-                      <span className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] text-[#b3bfd9] [@container(min-width:280px)]:gap-x-1.5 [@container(min-width:280px)]:text-xs [@container(min-width:420px)]:text-[13px]">
-                        <Wallet className="hidden h-3.5 w-3.5 [@container(min-width:420px)]:block" aria-hidden="true"/>
-                        {t("stake.walletBalance")}
-                        <strong className="font-medium tabular-nums text-[#e1ebff] [overflow-wrap:anywhere]">{hasAccount ? formatAmount(active.userTokenBalance,tokenDecimals,6) : "—"} {tokenSymbol}</strong>
+                      <span
+                        title={hasAccount ? `${formatAmount(active.userTokenBalance, tokenDecimals, 6)} ${tokenSymbol}` : undefined}
+                        className="flex min-w-0 flex-nowrap items-center gap-x-1 text-[11px] text-[#b3bfd9] [@container(min-width:280px)]:gap-x-1.5 [@container(min-width:280px)]:text-xs [@container(min-width:420px)]:text-[13px]"
+                      >
+                        <Wallet className="hidden h-3.5 w-3.5 shrink-0 [@container(min-width:420px)]:block" aria-hidden="true"/>
+                        <span className="shrink-0 whitespace-nowrap">{t("stake.walletBalance")}</span>
+                        <strong className="min-w-0 truncate whitespace-nowrap font-medium tabular-nums text-[#e1ebff]">{hasAccount ? tokenCompact(active.userTokenBalance) : "—"} {tokenSymbol}</strong>
                       </span>
                     </div>
                     <div className={`flex min-h-12 min-w-0 items-center gap-2 [@container(min-width:420px)]:min-h-14 ${amountInput.length > 19 ? "-mx-1.5 [@container(min-width:280px)]:mx-0" : ""}`}>
@@ -3076,7 +3087,12 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                     </div>
                   ) : (
                     <div className="mt-2 flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-xs tabular-nums text-[#b3bfd9] [@container(min-width:420px)]:text-[13px]">
-                      <span className="min-w-0 [overflow-wrap:anywhere]">{t("redeem.limit")} <strong className="font-semibold text-[#f6e1bf]">{hasAccount && canSellNow ? formatAmount(sale.limit,tokenDecimals,6) : "—"} {tokenSymbol}</strong></span>
+                      <span
+                        title={hasAccount && canSellNow ? `${formatAmount(sale.limit, tokenDecimals, 6)} ${tokenSymbol}` : undefined}
+                        className="min-w-0 whitespace-nowrap"
+                      >
+                        {t("redeem.limit")} <strong className="font-semibold text-[#f6e1bf]">{hasAccount && canSellNow ? tokenCompact(sale.limit) : "—"} {tokenSymbol}</strong>
+                      </span>
                       <span className="ml-auto inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
                         {canSellNow && !baseWriteDisabled && sale.limit > 0n ? (
                           <span className="hidden items-center gap-1.5 text-[#70e7ba] [@container(min-width:460px)]:inline-flex">
@@ -3136,10 +3152,14 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                       </div>
                       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-1.5 gap-y-1 border-white/15 [@container(min-width:490px)]:block [@container(min-width:490px)]:border-l [@container(min-width:490px)]:pl-4 [@container(min-width:490px)]:text-right">
                         <dt>{t(context.chainId === 97 ? "panel.releaseMinute" : "panel.releaseDaily")}</dt>
-                        <dd className="ml-auto text-right text-sm font-semibold leading-5 text-[#86d4ff] [@container(min-width:490px)]:mt-1.5 [@container(min-width:490px)]:text-lg [@container(min-width:490px)]:leading-5" aria-live="polite">
+                        <dd
+                          title={hasRealSnapshot && active.config.lockDays > 0 && amount > 0n && !err ? `${formatAmount(dailyReleaseEstimate, tokenDecimals, 6)} ${tokenDisplayUnit}` : undefined}
+                          className="ml-auto whitespace-nowrap text-right text-sm font-semibold leading-5 text-[#86d4ff] [@container(min-width:490px)]:mt-1.5 [@container(min-width:490px)]:text-lg [@container(min-width:490px)]:leading-5"
+                          aria-live="polite"
+                        >
                           {hasRealSnapshot && active.config.lockDays > 0
                             ? amount > 0n && !err
-                              ? <>{formatAmount(dailyReleaseEstimate,tokenDecimals,6)} <span className="text-xs font-medium text-[#c0d3eb]">{tokenDisplayUnit}</span></>
+                              ? <>{tokenCompact(dailyReleaseEstimate)} <span className="text-xs font-medium text-[#c0d3eb]">{tokenDisplayUnit}</span></>
                               : <>{formatBpsPercent(Number(cycleBps))}%</>
                             : "—"}
                         </dd>
@@ -3180,21 +3200,21 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                       <dl className="grid min-w-0 grid-cols-1 items-start gap-y-2.5 rounded-xl border border-[#ffd18b]/20 bg-[linear-gradient(105deg,#ffd18b0b,#ffbe6412)] px-3 py-3 text-xs tabular-nums text-[#b3bfd9] [overflow-wrap:anywhere] [@container(min-width:420px)]:px-4 [@container(min-width:420px)]:text-[13px] [@container(min-width:490px)]:grid-cols-2">
                         <div data-sale-source="principal" className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-1.5 gap-y-1 [@container(min-width:490px)]:block [@container(min-width:490px)]:pr-2">
                           <dt>{t("redeem.fromPrincipal")}</dt>
-                          <dd className={`ml-auto font-semibold leading-5 [@container(min-width:490px)]:mt-1.5 [@container(min-width:490px)]:text-[15px] ${showSaleEstimate && sale.fromPrincipal > 0n ? vaultInk.stake : vaultInk.label}`}>
-                            {showSaleEstimate ? <>{tokenText(sale.fromPrincipal)} <span className="text-xs font-medium text-[#b3bfd9]">{tokenSymbol}</span></> : "—"}
+                          <dd title={showSaleEstimate ? `${tokenText(sale.fromPrincipal)} ${tokenSymbol}` : undefined} className={`ml-auto whitespace-nowrap font-semibold leading-5 [@container(min-width:490px)]:mt-1.5 [@container(min-width:490px)]:text-[15px] ${showSaleEstimate && sale.fromPrincipal > 0n ? vaultInk.stake : vaultInk.label}`}>
+                            {showSaleEstimate ? <>{tokenCompact(sale.fromPrincipal)} <span className="text-xs font-medium text-[#b3bfd9]">{tokenSymbol}</span></> : "—"}
                           </dd>
                         </div>
                         <div data-sale-source="wallet" className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-1.5 gap-y-1 border-white/15 [@container(min-width:490px)]:block [@container(min-width:490px)]:border-l [@container(min-width:490px)]:pl-4 [@container(min-width:490px)]:text-right">
                           <dt>{t("redeem.fromWallet")}</dt>
-                          <dd className={`ml-auto font-semibold leading-5 [@container(min-width:490px)]:mt-1.5 [@container(min-width:490px)]:text-[15px] ${showSaleEstimate && sale.fromWallet > 0n ? "text-white" : vaultInk.label}`}>
-                            {showSaleEstimate ? <>{tokenText(sale.fromWallet)} <span className="text-xs font-medium text-[#b3bfd9]">{tokenSymbol}</span></> : "—"}
+                          <dd title={showSaleEstimate ? `${tokenText(sale.fromWallet)} ${tokenSymbol}` : undefined} className={`ml-auto whitespace-nowrap font-semibold leading-5 [@container(min-width:490px)]:mt-1.5 [@container(min-width:490px)]:text-[15px] ${showSaleEstimate && sale.fromWallet > 0n ? "text-white" : vaultInk.label}`}>
+                            {showSaleEstimate ? <>{tokenCompact(sale.fromWallet)} <span className="text-xs font-medium text-[#b3bfd9]">{tokenSymbol}</span></> : "—"}
                           </dd>
                         </div>
-                        <div className="col-span-full flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-white/[0.12] pt-2.5">
-                          <dt className="font-medium text-[#e6e9fa]">{t("redeem.estimateLabel")}</dt>
-                          <dd className={`ml-auto min-w-0 text-right text-xl font-semibold leading-tight [@container(min-width:420px)]:text-[22px] ${showSaleEstimate && sale.quote > 0n ? vaultInk.floor : vaultInk.label}`} aria-live="polite">
+                        <div className="col-span-full flex min-w-0 flex-nowrap items-center justify-between gap-x-2 border-t border-white/[0.12] pt-2.5">
+                          <dt className="shrink-0 whitespace-nowrap font-medium text-[#e6e9fa]">{t("redeem.estimateLabel")}</dt>
+                          <dd title={showSaleEstimate && active.premiumPriceX18 > 0n ? `≈ ${formatAmount(sale.quote, active.quoteDecimals, 8)} ${active.quoteSymbol}` : undefined} className={`ml-auto min-w-0 truncate whitespace-nowrap text-right text-xl font-semibold leading-tight [@container(min-width:420px)]:text-[22px] ${showSaleEstimate && sale.quote > 0n ? vaultInk.floor : vaultInk.label}`} aria-live="polite">
                             {showSaleEstimate && active.premiumPriceX18 > 0n
-                              ? <>≈ {formatAmount(sale.quote,active.quoteDecimals,8)} <span className="text-[13px] font-medium text-[#f3d9b3]">{active.quoteSymbol}</span></> : "—"}
+                              ? <>≈ {quoteCompact(sale.quote)} <span className="text-[13px] font-medium text-[#f3d9b3]">{active.quoteSymbol}</span></> : "—"}
                           </dd>
                         </div>
                       </dl>
@@ -3248,10 +3268,13 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                   <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-[#ced4ed] motion-safe:transition-transform ${ordersOpen ? "rotate-180" : ""}`}/>
                 </button>
               </h3>
-              <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[11px] text-[#abb6ce] [@container(min-width:350px)]:text-xs">
-                {t("tickets.totalClaimable")}
-                <strong className={`text-[13px] font-semibold tabular-nums [@container(min-width:450px)]:text-base ${totalUnclaimedPrincipal > 0n ? vaultInk.stake : vaultInk.label}`}>
-                  {hasAccount ? formatAmount(totalUnclaimedPrincipal, tokenDecimals, 6) : "—"} <span className="text-[11px] font-medium text-[#b3bfd9]">{tokenSymbol}</span>
+              <span
+                title={hasAccount ? `${formatAmount(totalUnclaimedPrincipal, tokenDecimals, 6)} ${tokenSymbol}` : undefined}
+                className="flex min-w-0 flex-nowrap items-baseline gap-x-1.5 text-[11px] text-[#abb6ce] [@container(min-width:350px)]:text-xs"
+              >
+                <span className="shrink-0 whitespace-nowrap">{t("tickets.totalClaimable")}</span>
+                <strong className={`min-w-0 truncate whitespace-nowrap text-[13px] font-semibold tabular-nums [@container(min-width:450px)]:text-base ${totalUnclaimedPrincipal > 0n ? vaultInk.stake : vaultInk.label}`}>
+                  {hasAccount ? tokenCompact(totalUnclaimedPrincipal) : "—"} <span className="text-[11px] font-medium text-[#b3bfd9]">{tokenSymbol}</span>
                 </strong>
               </span>
             </div>
@@ -3308,16 +3331,21 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                   const days = t(context.chainId === 97 ? "silver.minute" : "silver.day", undefined, {
                     day: ticket.currentDay, total: active.config.lockDays,
                   });
-                  const principal = formatAmount(ticket.principal, tokenDecimals, 5);
+                  const principalFull = formatAmount(ticket.principal, tokenDecimals, 5);
+                  const principal = tokenCompact(ticket.principal);
+                  const lockedFull = formatAmount(ticket.locked, tokenDecimals, 5);
+                  const lockedShort = tokenCompact(ticket.locked);
+                  const claimableFull = formatAmount(ticket.unclaimedPrincipal, tokenDecimals, 5);
+                  const claimableShort = tokenCompact(ticket.unclaimedPrincipal);
                   return (
                     <Fragment key={id}>
                       <tr className={`relative border-b border-white/[0.12] font-medium transition-colors hover:bg-white/[0.05] focus-within:bg-white/[0.07] [&>td]:px-1 [&>td]:py-3 [@container(min-width:460px)]:[&>td]:px-2 [@container(min-width:590px)]:[&>td]:px-3 ${expanded ? "bg-[#acb4ff]/[0.07]" : ""}`}>
                         <th scope="row" className="px-1 text-left font-medium [@container(min-width:460px)]:px-2 [@container(min-width:590px)]:px-3">
-                          <button type="button" aria-expanded={expanded} aria-label={`${t("tickets.number")} #${id} · ${principal} ${tokenSymbol} · ${status}`}
+                          <button type="button" aria-expanded={expanded} aria-label={`${t("tickets.number")} #${id} · ${principalFull} ${tokenSymbol} · ${status}`}
                             onClick={() => setExpandedId(expanded ? null : ticket.id)}
                             className="flex min-h-12 w-full min-w-0 flex-col items-start justify-center py-1.5 text-left after:absolute after:inset-0">
-                            <span className="font-semibold text-white [@container(min-width:460px)]:hidden">{principal}</span>
-                            <span className="flex items-center gap-0.5 text-[#b6c7ff] [@container(min-width:460px)]:gap-1">
+                            <span title={`${principalFull} ${tokenSymbol}`} className="max-w-full truncate whitespace-nowrap font-semibold text-white [@container(min-width:460px)]:hidden">{principal}</span>
+                            <span className="flex items-center gap-0.5 whitespace-nowrap text-[#b6c7ff] [@container(min-width:460px)]:gap-1">
                               <ChevronRight className={`h-3 w-3 shrink-0 transition-transform [@container(min-width:460px)]:h-3.5 [@container(min-width:460px)]:w-3.5 ${expanded ? "rotate-90" : ""}`} aria-hidden="true"/>
                               #{id}
                             </span>
@@ -3331,15 +3359,15 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                             {status}
                           </span>
                         </td>
-                        <td className="hidden font-semibold [@container(min-width:460px)]:table-cell">{principal}</td>
+                        <td title={`${principalFull} ${tokenSymbol}`} className="hidden truncate whitespace-nowrap font-semibold [@container(min-width:460px)]:table-cell">{principal}</td>
                         <td className="text-center text-[#c2cce3] [@container(max-width:300px)]:!px-0.5">
-                          <span className="hidden [@container(min-width:460px)]:inline">{days}</span>
+                          <span className="hidden whitespace-nowrap [@container(min-width:460px)]:inline">{days}</span>
                           <span className="whitespace-nowrap tracking-tight [@container(min-width:460px)]:hidden">{ticket.currentDay}/{active.config.lockDays}</span>
                           <span className={`mt-0.5 block text-[10px] leading-4 [@container(min-width:300px)]:text-[11px] [@container(min-width:620px)]:hidden ${statusColor}`}>{status}</span>
                         </td>
-                        <td>{formatAmount(ticket.locked, tokenDecimals, 5)}</td>
-                        <td className={ticket.unclaimedPrincipal > 0n ? "font-semibold text-[#86d4ff]" : "text-[#aeb6ce]"}>
-                          {formatAmount(ticket.unclaimedPrincipal, tokenDecimals, 5)}
+                        <td title={`${lockedFull} ${tokenSymbol}`} className="truncate whitespace-nowrap">{lockedShort}</td>
+                        <td title={`${claimableFull} ${tokenSymbol}`} className={`truncate whitespace-nowrap ${ticket.unclaimedPrincipal > 0n ? "font-semibold text-[#86d4ff]" : "text-[#aeb6ce]"}`}>
+                          {claimableShort}
                         </td>
                       </tr>
                       {expanded ? (
@@ -3401,9 +3429,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
               <h3 className={sectionHeading}>{t("dividends.title")}</h3>
               {renderClaim(dividendClaim)}
               <dl className={`${metrics} grid-cols-[1.24fr_1fr_1fr] [@container(min-width:400px)]:grid-cols-3`}>
-                {metric(t("dividends.myWeight"), formatAmount(totalMyWeight, tokenDecimals + 4, 4), tokenSymbol)}
-                {metric(t("dividends.sharePct"), `${mySharePct}%`, "", undefined, vaultInk.dividend)}
-                {metric(t("dividends.claimedTotal"), formatAmount(active.userDividendClaimed, active.quoteDecimals, 6), active.quoteSymbol)}
+                {metric(t("dividends.myWeight"), formatCompactAmount(totalMyWeight, tokenDecimals + 4, 4), tokenSymbol, formatAmount(totalMyWeight, tokenDecimals + 4, 4))}
+                {metric(t("dividends.sharePct"), `${mySharePct}%`, "", `${mySharePct}%`, vaultInk.dividend)}
+                {metric(t("dividends.claimedTotal"), quoteCompact(active.userDividendClaimed), active.quoteSymbol, quoteText(active.userDividendClaimed))}
               </dl>
             </section>
           </div>
@@ -3416,7 +3444,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                     g1: formatBpsPercent(active.config.referralGen1Bps), g2: formatBpsPercent(active.config.referralGen2Bps),
                   })}</span>
                 </h3>
-                <span className={`inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#080b19]/65 px-2 py-1 text-[11px] font-medium ${active.userIsQualifiedInviter ? "text-[#70e7ba]" : vaultInk.label}`}>
+                <span className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-md border border-white/15 bg-[#080b19]/65 px-2 py-1 text-[11px] font-medium ${active.userIsQualifiedInviter ? "text-[#70e7ba]" : vaultInk.label}`}>
                   <span className={active.userIsQualifiedInviter ? "h-1.5 w-1.5 rounded-full bg-[#94eac9]" : "h-1.5 w-1.5 rounded-full bg-[#aeb4ca]"} aria-hidden="true"/>
                   {!hasAccount ? "—" : active.userIsQualifiedInviter ? t("badges.qualifiedInviter") : t("badges.unqualifiedInviter")}
                 </span>
@@ -3425,8 +3453,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
               <dl className={`${metrics} grid-cols-2 [@container(min-width:390px)]:grid-cols-[0.8fr_0.8fr_1.2fr_1.2fr]`}>
                 {metric(t("referral.directCount"), String(active.userDirectChildCount))}
                 {metric(t("referral.indirectCount"), String(active.userIndirectChildCount))}
-                {metric(t("referral.claimedTotal"), formatAmount(active.userReferralPaid,tokenDecimals,5), tokenSymbol, undefined, vaultInk.referral)}
-                {metric(t("referral.poolTokens"), tokenText(active.referralPool), tokenSymbol, undefined, "text-white", true)}
+                {metric(t("referral.claimedTotal"), tokenCompact(active.userReferralPaid), tokenSymbol, formatAmount(active.userReferralPaid, tokenDecimals, 5), vaultInk.referral)}
+                {metric(t("referral.poolTokens"), tokenCompact(active.referralPool), tokenSymbol, tokenText(active.referralPool), "text-white", true)}
               </dl>
               <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#abb6ce]">
                 <span>{t("silver.inviter")}</span>
@@ -3473,7 +3501,12 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             }}>
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-2 text-[13px] text-[#becae1] sm:text-sm">
               <p aria-live="polite">{injectDescription}</p>
-              <span>{t("inject.walletBal")} <strong className="font-semibold tabular-nums text-white">{hasAccount ? formatAmount(injectWalletBalance, injectTarget === "trigger" ? 18 : active.quoteDecimals, 8) : "—"} {injectUnit}</strong></span>
+              <span
+                title={hasAccount ? `${formatAmount(injectWalletBalance, injectTarget === "trigger" ? 18 : active.quoteDecimals, 8)} ${injectUnit}` : undefined}
+                className="shrink-0 whitespace-nowrap"
+              >
+                {t("inject.walletBal")} <strong className="font-semibold tabular-nums text-white">{hasAccount ? formatCompactAmount(injectWalletBalance, injectTarget === "trigger" ? 18 : active.quoteDecimals, 6) : "—"} {injectUnit}</strong>
+              </span>
             </div>
             <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 rounded-xl border border-white/30 bg-[#080913]/70 px-3 pb-2 focus-within:border-white/60 sm:pb-0">

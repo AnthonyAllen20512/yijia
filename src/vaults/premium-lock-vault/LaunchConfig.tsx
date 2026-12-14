@@ -422,7 +422,7 @@ export default function PremiumLockVaultLaunchConfig({
 
   const [lockDays, setLockDays] = useState("100");
   const [premiumPct, setPremiumPct] = useState("20");
-  const [minStake, setMinStake] = useState("50000");
+  const [minStake, setMinStake] = useState("1000");
 
   const [buyInterval, setBuyInterval] = useState("60");
   const [purchaseReservePct, setPurchaseReservePct] = useState("10");
@@ -1176,7 +1176,7 @@ export default function PremiumLockVaultLaunchConfig({
                       inputMode="decimal"
                       value={minStake}
                       onChange={(e) => setMinStake(e.target.value)}
-                      placeholder="50000"
+                      placeholder="1000"
                       aria-invalid={Boolean(evaluation.fieldInvalid.minStakePrincipal)}
                       className={rawInput}
                     />

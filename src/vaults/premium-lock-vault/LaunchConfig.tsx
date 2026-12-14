@@ -8,7 +8,7 @@ import { ZERO_ADDRESS, isValidAddress } from "@/src/sdk";
 import { Alert, StatusBadge } from "@/src/ui";
 
 const BPS_TOTAL = 10_000;
-const MAX_REFERRAL_BPS = 5_000; // 50% max per tier & combined (matches PremiumConfig.sol)
+const MAX_REFERRAL_TIER_BPS = 5_000; // 50% max per individual tier (Gen-1 & Gen-2 each 0% - 50%)
 const DEFAULT_REFERRAL_GEN1_PCT = "10";
 const DEFAULT_REFERRAL_GEN2_PCT = "5";
 const MIN_STAKE_TOKENS = 1_000n;
@@ -524,22 +524,19 @@ export default function PremiumLockVaultLaunchConfig({
     const referralRateSumBps = referralEnabled ? (parsedGen1Bps ?? 0) + (parsedGen2Bps ?? 0) : 0;
     let resolvedRootInviter: string = ZERO_ADDRESS;
     if (referralEnabled) {
-      const gen1Bad = parsedGen1Bps === null || parsedGen1Bps < 0 || parsedGen1Bps > MAX_REFERRAL_BPS;
-      const gen2Bad = parsedGen2Bps === null || parsedGen2Bps < 0 || parsedGen2Bps > MAX_REFERRAL_BPS;
+      const gen1Bad = parsedGen1Bps === null || parsedGen1Bps < 0 || parsedGen1Bps > MAX_REFERRAL_TIER_BPS;
+      const gen2Bad = parsedGen2Bps === null || parsedGen2Bps < 0 || parsedGen2Bps > MAX_REFERRAL_TIER_BPS;
       if (gen1Bad || gen2Bad) {
         if (gen1Bad) fieldInvalid.referralGen1Bps = true;
         if (gen2Bad) fieldInvalid.referralGen2Bps = true;
         errors.push(t("launchConfig.errors.referralRates"));
+      } else if (parsedGen1Bps + parsedGen2Bps <= 0) {
+        fieldInvalid.referralGen1Bps = true;
+        fieldInvalid.referralGen2Bps = true;
+        errors.push(t("launchConfig.errors.referralSum"));
       } else {
-        const sumBps = parsedGen1Bps + parsedGen2Bps;
-        if (sumBps <= 0 || sumBps > MAX_REFERRAL_BPS) {
-          fieldInvalid.referralGen1Bps = true;
-          fieldInvalid.referralGen2Bps = true;
-          errors.push(t("launchConfig.errors.referralSum"));
-        } else {
-          resolvedGen1Bps = parsedGen1Bps;
-          resolvedGen2Bps = parsedGen2Bps;
-        }
+        resolvedGen1Bps = parsedGen1Bps;
+        resolvedGen2Bps = parsedGen2Bps;
       }
 
       const trimmedRoot = rootInviter.trim();
@@ -784,7 +781,7 @@ export default function PremiumLockVaultLaunchConfig({
       setter(raw);
       return;
     }
-    setter(parsed > MAX_REFERRAL_BPS ? formatBpsToInput(MAX_REFERRAL_BPS) : raw);
+    setter(parsed > MAX_REFERRAL_TIER_BPS ? formatBpsToInput(MAX_REFERRAL_TIER_BPS) : raw);
   };
 
   const dailyReleaseText =
@@ -889,7 +886,6 @@ export default function PremiumLockVaultLaunchConfig({
   const referralCapOk =
     !evaluation.referralEnabled ||
     (evaluation.referralRateSumBps > 0 &&
-      evaluation.referralRateSumBps <= MAX_REFERRAL_BPS &&
       !evaluation.fieldInvalid.referralGen1Bps &&
       !evaluation.fieldInvalid.referralGen2Bps);
 
@@ -1285,20 +1281,20 @@ export default function PremiumLockVaultLaunchConfig({
             </div>
           </section>
 
-          {/* Two-Tier Referral Module (Editable Gen-1 & Gen-2 rates, each <= 50%, combined <= 50%) */}
+          {/* Two-Tier Referral Module (Editable Gen-1 & Gen-2 rates, each independently 0% - 50%) */}
           <section className={glassSection}>
             <div className="space-y-4 p-4 sm:p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Users className={`h-4 w-4 ${vaultInk.referral}`} aria-hidden="true" />
-                  <h3 className="text-[15px] font-semibold tracking-wide text-white sm:text-base">
+              <div className="flex flex-nowrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Users className={`h-4 w-4 shrink-0 ${vaultInk.referral}`} aria-hidden="true" />
+                  <h3 className="truncate text-[15px] font-semibold tracking-wide text-white sm:text-base">
                     {t("launchConfig.sections.referral.title")}
                   </h3>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
                   {evaluation.referralEnabled ? (
                     <span
-                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums ${
+                      className={`inline-flex shrink-0 whitespace-nowrap items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums sm:px-2.5 sm:text-xs ${
                         referralCapOk
                           ? "border-[#e3c9ff]/40 bg-[#e3c9ff]/14 text-[#e9d5ff]"
                           : "border-rose-400/60 bg-rose-500/20 text-rose-200"
@@ -1312,7 +1308,7 @@ export default function PremiumLockVaultLaunchConfig({
                   <button
                     type="button"
                     onClick={handleToggleReferral}
-                    className={evaluation.referralEnabled ? toggleOnBtn : toggleOffBtn}
+                    className={`${evaluation.referralEnabled ? toggleOnBtn : toggleOffBtn} shrink-0 whitespace-nowrap`}
                   >
                     {t(evaluation.referralEnabled ? "launchConfig.states.moduleOn" : "launchConfig.states.moduleOff")}
                   </button>

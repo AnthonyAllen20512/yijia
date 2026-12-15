@@ -23,9 +23,9 @@ const previewRuntimeDefaults: Record<string, PreviewRuntimeDefaults> = {
   },
   "premium-lock-vault": {
     chainId: 97,
-    factoryAddress: "0xaEc3e954467E645160D136ca3e863e4dc263a09f",
-    tokenAddress: "0x83d72d96688C3966781FF66040Db15cDAAC67777",
-    vaultAddress: "0xE68682eBD5Ae5B97121FF34E7e5e8DbaA11DB24d",
+    factoryAddress: "0x5Fd02774698554a6238c5fF4d38396BC38a9073b",
+    tokenAddress: "0xe1800bB4b3106559D516812bF0e579b047287777",
+    vaultAddress: "0x42987079fb2e5351f45e582403759373e725f565",
   },
 };
 

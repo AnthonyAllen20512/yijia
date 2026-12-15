@@ -251,7 +251,7 @@ float fbm(vec2 p) {
   mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
   for (int i = 0; i < 3; i++) {
     v += a * noise(p);
-    p = m * p * 1.92 + vec2(2.4, 5.1);
+    p = m * p * 1.95 + vec2(2.4, 5.1);
     a *= 0.5;
   }
   return v;
@@ -263,90 +263,93 @@ mat2 rot(float a) {
   return mat2(c, -s, s, c);
 }
 
-// Continuous physically-sculpted dark liquid-silk drapery heightfield
-float silkHeight(vec2 p, float t) {
-  vec2 q = rot(-0.46) * p;
+// Smooth architectural 3D topography heightfield for razor-sharp contour engraving
+float terrainHeight(vec2 p, float t) {
+  vec2 q = rot(-0.42) * p;
+  float w1 = sin(q.x * 1.25 + t * 0.22 + cos(q.y * 1.05 - t * 0.16) * 0.95);
+  float w2 = cos(q.y * 1.35 - t * 0.18 + sin(q.x * 1.10 + t * 0.14) * 0.85);
+  vec2 w = q + vec2(w1, w2) * 0.36;
 
-  // Slow inertial domain warp mimicking heavy liquid silk folds
-  float w1 = sin(q.x * 1.25 + t * 0.24 + cos(q.y * 1.05 - t * 0.18) * 0.95);
-  float w2 = cos(q.y * 1.45 - t * 0.20 + sin(q.x * 1.15 + t * 0.15) * 0.85);
-  vec2 warped = q + vec2(w1, w2) * 0.42;
-
-  float fold1 = sin(warped.y * 2.85 + warped.x * 0.52 - t * 0.30);
-  float fold2 = sin(warped.y * 5.20 - warped.x * 0.88 + t * 0.22 + w1 * 1.05) * 0.40;
-  float fold3 = cos(warped.y * 1.95 + warped.x * 1.35 - t * 0.16 + w2 * 0.78) * 0.52;
-  float cloth = (fbm(warped * 1.1 + vec2(t * 0.06, -t * 0.05)) - 0.5) * 1.15;
-
-  return fold1 * 0.56 + fold2 * 0.28 + fold3 * 0.34 + cloth * 0.42;
-}
-
-vec3 acesFilm(vec3 x) {
-  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+  float h1 = sin(w.y * 2.2 + w.x * 0.55 - t * 0.26) * 0.58;
+  float h2 = cos(w.y * 1.45 - w.x * 1.15 + t * 0.18 + w1 * 0.75) * 0.42;
+  float h3 = (fbm(w * 1.05 + vec2(t * 0.05, -t * 0.04)) - 0.5) * 1.15;
+  return h1 + h2 + h3;
 }
 
 void main() {
-  vec2 uv = v_uv;
   vec2 p = (gl_FragCoord.xy - 0.5 * u_res) / min(u_res.x, u_res.y);
+  float px = 1.0 / min(u_res.x, u_res.y);
   float t = u_time;
 
-  // Analytic central-difference normal of the 3D silk surface
-  float e = 0.012;
-  float hC = silkHeight(p, t);
-  float hX = silkHeight(p + vec2(e, 0.0), t);
-  float hY = silkHeight(p + vec2(0.0, e), t);
-  vec3 N = normalize(vec3((hC - hX) / e * 0.26, (hC - hY) / e * 0.26, 1.0));
+  // Deep jet-black obsidian canvas (zero washed-out grey fog)
+  vec3 col = mix(vec3(0.012, 0.015, 0.032), vec3(0.022, 0.027, 0.054), smoothstep(-0.9, 0.9, -p.y));
 
-  vec3 V = normalize(vec3(-p * 0.28, 1.0));
-  float ndotv = max(dot(N, V), 0.0);
-  float fresnel = pow(1.0 - ndotv, 2.8);
+  // Crisp subtle architectural hairline coordinate grid (1px sharp, ultra-restrained)
+  vec2 gUv = gl_FragCoord.xy / 72.0;
+  vec2 gDist = abs(fract(gUv - 0.5) - 0.5) * 72.0;
+  float gLine = 1.0 - smoothstep(0.0, 1.1, min(gDist.x, gDist.y));
+  col += vec3(0.16, 0.24, 0.42) * gLine * 0.085;
 
-  // Architectural studio lighting (subtle interactive tilt with pointer)
-  vec3 L1 = normalize(vec3(-0.68 + u_mouse.x * 0.22, 0.72 + u_mouse.y * 0.18, 0.64));
-  vec3 L2 = normalize(vec3(0.76 - u_mouse.x * 0.18, -0.54 - u_mouse.y * 0.16, 0.54));
-  vec3 L3 = normalize(vec3(0.10, 0.92, 0.38));
+  // Analytic heightfield & screen-space gradient for razor-sharp 1px anti-aliased iso-contours
+  float e = px * 1.5;
+  float hC = terrainHeight(p, t);
+  float hX = terrainHeight(p + vec2(e, 0.0), t);
+  float hY = terrainHeight(p + vec2(0.0, e), t);
+  vec2 grad = vec2(hX - hC, hY - hC) / e;
+  float gradMag = max(length(grad), 0.0001);
 
+  // Surface normal for tight, razor-sharp metallic studio lighting
+  vec3 N = normalize(vec3(-grad.x * 0.22, -grad.y * 0.22, 1.0));
+  vec3 V = normalize(vec3(-p * 0.25, 1.0));
+
+  vec3 L1 = normalize(vec3(-0.72 + u_mouse.x * 0.24, 0.68 + u_mouse.y * 0.18, 0.58));
+  vec3 L2 = normalize(vec3(0.76 - u_mouse.x * 0.20, -0.56 - u_mouse.y * 0.16, 0.52));
   vec3 H1 = normalize(L1 + V);
   vec3 H2 = normalize(L2 + V);
-  vec3 H3 = normalize(L3 + V);
 
-  float diff1 = max(dot(N, L1), 0.0);
-  float diff2 = max(dot(N, L2), 0.0);
-  float satin1 = pow(max(dot(N, H1), 0.0), 8.5);
-  float spec1 = pow(max(dot(N, H1), 0.0), 38.0);
-  float satin2 = pow(max(dot(N, H2), 0.0), 7.5);
-  float spec2 = pow(max(dot(N, H2), 0.0), 32.0);
-  float rimTop = pow(max(dot(N, H3), 0.0), 16.0);
+  // Tight knife-edge specular highlights only on crisp ridges (no blurry haze)
+  float specCool = pow(max(dot(N, H1), 0.0), 46.0);
+  float specWarm = pow(max(dot(N, H2), 0.0), 42.0);
+  float rimCool = pow(max(dot(N, L1), 0.0), 2.4);
+  float rimWarm = pow(max(dot(N, L2), 0.0), 2.6);
 
-  // Obsidian-carbon base material with deep slate-indigo velvet shadow depth
-  float ridge = smoothstep(-0.85, 0.95, hC);
-  vec3 col = mix(vec3(0.014, 0.017, 0.030), vec3(0.042, 0.056, 0.105), ridge);
+  // Very restrained dark-metal tonal sculpt (keeps valleys deep jet-black)
+  float ridge = smoothstep(-0.35, 0.85, hC);
+  col += vec3(0.035, 0.062, 0.125) * ridge * rimCool * 0.55;
+  col += vec3(0.095, 0.068, 0.032) * ridge * rimWarm * 0.42;
+  col += vec3(0.32, 0.56, 0.96) * specCool * 0.32;
+  col += vec3(0.95, 0.74, 0.40) * specWarm * 0.26;
 
-  // Key Light 1: Cool Titanium-Silver & Ice-Slate directional wash (Awwwards editorial tone)
-  vec3 titanium = vec3(0.46, 0.66, 0.96);
-  vec3 silverGlint = vec3(0.82, 0.90, 1.00);
-  col += titanium * (diff1 * 0.16 + satin1 * 0.42);
-  col += silverGlint * spec1 * 0.52;
+  // Primary laser-engraved 3D topographic contours (constant ~1.15px razor-sharp width everywhere)
+  float density = 9.5;
+  float distPx = abs(fract(hC * density + 0.5) - 0.5) / (gradMag * density * px);
+  float fineLine = 1.0 - smoothstep(0.45, 1.55, distPx);
 
-  // Key Light 2: Muted Champagne-Gold / Bronze architectural grazing reflection
-  vec3 bronzeGold = vec3(0.84, 0.60, 0.32);
-  vec3 paleGold = vec3(1.00, 0.86, 0.62);
-  col += bronzeGold * (diff2 * 0.14 + satin2 * 0.36);
-  col += paleGold * spec2 * 0.42;
+  // Major index contour every 5th line (crisp architectural emphasis)
+  float majorDensity = density * 0.2;
+  float majorDistPx = abs(fract(hC * majorDensity + 0.5) - 0.5) / (gradMag * majorDensity * px);
+  float majorLine = 1.0 - smoothstep(0.55, 1.85, majorDistPx);
 
-  // Grazing silk Fresnel rim sheen (subtle cool-pearl edge luminance along fold crests)
-  vec3 rimTint = mix(vec3(0.36, 0.58, 0.92), vec3(0.88, 0.72, 0.48), smoothstep(-0.6, 0.7, p.x - p.y * 0.4));
-  col += rimTint * fresnel * (0.34 + 0.35 * ridge) + vec3(0.48, 0.72, 0.96) * rimTop * 0.12;
+  // Traveling liquid-light pulse gliding cleanly along the engraved contour lines
+  float sweep = 0.5 + 0.5 * sin(p.x * 2.4 - p.y * 1.6 - t * 0.85 + hC * 2.2);
+  float shimmer = pow(sweep, 4.0);
 
-  // Subtle architectural studio framing vignette
-  float vig = smoothstep(1.62, 0.22, length(p * vec2(0.74, 0.88)));
-  col *= mix(0.62, 1.08, vig);
+  // Split cool titanium-ice & warm champagne-gold metallic line reflection by slope & lighting
+  float warmRatio = smoothstep(-0.35, 0.65, (rimWarm - rimCool) * 1.6 + (p.x - p.y * 0.35) * 0.55);
+  vec3 coolLineCol = mix(vec3(0.24, 0.52, 0.96), vec3(0.74, 0.90, 1.00), shimmer * 0.85 + specCool * 0.7);
+  vec3 warmLineCol = mix(vec3(0.76, 0.56, 0.28), vec3(1.00, 0.86, 0.58), shimmer * 0.85 + specWarm * 0.7);
+  vec3 lineCol = mix(coolLineCol, warmLineCol, warmRatio);
 
-  // ACES filmic tone-mapping + ultra-fine photographic micro-grain (eliminates banding)
-  col = acesFilm(col * u_intensity);
-  float grain = (hash(gl_FragCoord.xy + fract(t) * 19.0) - 0.5) * 0.018;
-  col = clamp(col + grain, 0.0, 1.0);
+  // Fade contours cleanly into deep shadow troughs so bright lit ridges pop sharply in 3D
+  float litMask = 0.22 + 0.78 * clamp(rimCool * 0.75 + rimWarm * 0.75 + shimmer * 0.45, 0.0, 1.0);
+  col += lineCol * fineLine * (0.28 + 0.48 * shimmer + 0.45 * max(specCool, specWarm)) * litMask * u_intensity;
+  col += mix(lineCol, vec3(0.95, 0.97, 1.0), 0.35) * majorLine * (0.42 + 0.55 * shimmer) * litMask * u_intensity;
 
-  gl_FragColor = vec4(col, 1.0);
+  // Subtle dark framing vignette so edges stay sleek obsidian
+  float vig = smoothstep(1.65, 0.25, length(p * vec2(0.72, 0.88)));
+  col *= mix(0.68, 1.04, vig);
+
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 `;
 
@@ -424,7 +427,7 @@ function SilverCanvas({ playing }: { playing: boolean }) {
     }
     const fbCtx = useWebGl ? null : fbCanvas.getContext("2d", { alpha: false });
 
-    const { sin, cos, max, min } = Math;
+    const { sin, cos, max, min, PI } = Math;
     let W = 0;
     let H = 0;
     let visible = true;
@@ -443,28 +446,25 @@ function SilverCanvas({ playing }: { playing: boolean }) {
 
     const drawFallback = (time: number) => {
       if (!fbCtx) return;
-      const g = fbCtx.createLinearGradient(0, 0, W, H);
-      g.addColorStop(0, "#05070e");
-      g.addColorStop(0.5, "#0b1124");
-      g.addColorStop(1, "#06080f");
-      fbCtx.fillStyle = g;
+      fbCtx.fillStyle = "#04060d";
       fbCtx.fillRect(0, 0, W, H);
-
-      const washes: [number, number, number, string, number][] = [
-        [0.24 + sin(time * 0.2) * 0.08, 0.28 + cos(time * 0.16) * 0.06, 0.62, "108,154,232", 0.24],
-        [0.74 - cos(time * 0.18) * 0.08, 0.72 - sin(time * 0.15) * 0.06, 0.58, "208,156,88", 0.2],
-      ];
-      fbCtx.save();
-      fbCtx.globalCompositeOperation = "lighter";
-      for (const [cx, cy, r, rgb, a] of washes) {
-        const rad = max(W, H) * r;
-        const rg = fbCtx.createRadialGradient(W * cx, H * cy, 0, W * cx, H * cy, rad);
-        rg.addColorStop(0, `rgba(${rgb},${a})`);
-        rg.addColorStop(1, `rgba(${rgb},0)`);
-        fbCtx.fillStyle = rg;
-        fbCtx.fillRect(0, 0, W, H);
+      fbCtx.lineWidth = max(1, H / 900);
+      for (let j = 0; j < 26; j++) {
+        const f = j / 25;
+        const warm = f > 0.55;
+        fbCtx.strokeStyle = warm
+          ? `rgba(245,198,120,${(0.14 + 0.22 * sin(f * PI)).toFixed(3)})`
+          : `rgba(116,178,255,${(0.14 + 0.24 * sin(f * PI)).toFixed(3)})`;
+        fbCtx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const u = i / 80;
+          const x = u * W;
+          const y = (f * 1.15 - 0.08 + sin(u * 4.5 + f * 3.8 - time * 0.45) * 0.065 + cos(u * 2.8 - f * 2.4 + time * 0.3) * 0.04) * H;
+          if (i === 0) fbCtx.moveTo(x, y);
+          else fbCtx.lineTo(x, y);
+        }
+        fbCtx.stroke();
       }
-      fbCtx.restore();
     };
 
     const draw = (time: number) => {
@@ -477,7 +477,7 @@ function SilverCanvas({ playing }: { playing: boolean }) {
         gl.uniform2f(uRes, W, H);
         gl.uniform1f(uTime, time);
         gl.uniform2f(uMouse, mouseSmooth.x, mouseSmooth.y);
-        gl.uniform1f(uIntensity, 1.18);
+        gl.uniform1f(uIntensity, 1.05);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       } else {
         drawFallback(time);
@@ -506,10 +506,10 @@ function SilverCanvas({ playing }: { playing: boolean }) {
       const targetEl = useWebGl ? glCanvas : fbCanvas;
       const width = targetEl.clientWidth;
       const height = targetEl.clientHeight;
-      const dpr = min(typeof devicePixelRatio === "number" ? devicePixelRatio || 1 : 1, 1.6);
-      const scale = useWebGl ? 0.82 : 1;
-      const w = max(1, Math.round(width * dpr * scale));
-      const h = max(1, Math.round(height * dpr * scale));
+      // Full native Retina resolution (zero downscaling blur)
+      const dpr = min(typeof devicePixelRatio === "number" ? devicePixelRatio || 1 : 1, 2);
+      const w = max(1, Math.round(width * dpr));
+      const h = max(1, Math.round(height * dpr));
       if (W === w && H === h) return;
       W = w;
       H = h;

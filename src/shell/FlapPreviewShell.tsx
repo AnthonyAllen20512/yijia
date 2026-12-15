@@ -323,10 +323,18 @@ export function FlapPreviewShell({ folderName, manifest, i18n, children }: FlapP
   const requestedFactoryAddress = readAddressParam(searchParams, "factoryAddress", "factory");
   const requestedVaultAddress = readAddressParam(searchParams, "vaultAddress", "vault");
   const requestedTokenAddress = readAddressParam(searchParams, "tokenAddress", "token", "ca");
-  const shouldUseDefaultBinding = !requestedChainId && !requestedFactoryAddress && !requestedVaultAddress && !previewDefaults?.factoryAddress && !previewDefaults?.vaultAddress;
-  const previewChainId = (requestedChainId && requestedChainId > 0 ? requestedChainId : undefined) ?? defaultChainId ?? connectedChainId ?? 56;
-  const bindingFactoryHint = requestedFactoryAddress ?? previewDefaults?.factoryAddress;
-  const bindingVaultHint = requestedVaultAddress ?? previewDefaults?.vaultAddress;
+  const useMockPreview =
+    folderName === "premium-lock-vault" &&
+    !requestedTokenAddress &&
+    !requestedVaultAddress &&
+    !requestedFactoryAddress &&
+    searchParams.get("live") !== "1";
+  const shouldUseDefaultBinding = !useMockPreview && !requestedChainId && !requestedFactoryAddress && !requestedVaultAddress && !previewDefaults?.factoryAddress && !previewDefaults?.vaultAddress;
+  const previewChainId = useMockPreview
+    ? ((requestedChainId && requestedChainId > 0 ? requestedChainId : undefined) ?? 56)
+    : ((requestedChainId && requestedChainId > 0 ? requestedChainId : undefined) ?? defaultChainId ?? connectedChainId ?? 56);
+  const bindingFactoryHint = useMockPreview ? undefined : (requestedFactoryAddress ?? previewDefaults?.factoryAddress);
+  const bindingVaultHint = useMockPreview ? undefined : (requestedVaultAddress ?? previewDefaults?.vaultAddress);
   const resolvedBinding = useMemo(
     () =>
       resolveManifestBinding(manifest, {
@@ -339,38 +347,45 @@ export function FlapPreviewShell({ folderName, manifest, i18n, children }: FlapP
   );
   const publicClient = usePublicClient({ chainId: previewChainId });
   const [hostRuntime, setHostRuntime] = useState<HostRuntimeResult | null>(null);
-  const runtimeTokenAddress =
-    requestedTokenAddress ?? previewDefaults?.tokenAddress ?? resolvedBinding?.tokenAddresses?.[0] ?? getDefaultVaultPreviewTokenAddress(previewChainId);
+  const runtimeTokenAddress = useMockPreview
+    ? PREVIEW_TOKEN_ADDRESS
+    : (requestedTokenAddress ?? previewDefaults?.tokenAddress ?? resolvedBinding?.tokenAddresses?.[0] ?? getDefaultVaultPreviewTokenAddress(previewChainId));
   const usingNeutralPreviewFixture =
-    runtimeTokenAddress === PREVIEW_TOKEN_ADDRESS && !requestedVaultAddress && !previewDefaults?.vaultAddress && !resolvedBinding?.vaultAddresses?.[0];
+    useMockPreview ||
+    (runtimeTokenAddress === PREVIEW_TOKEN_ADDRESS && !requestedVaultAddress && !previewDefaults?.vaultAddress && !resolvedBinding?.vaultAddresses?.[0]);
   const runtimePolicy: HostRuntimePolicy = "prefer-full-host";
   const runtimeFactoryHint = bindingFactoryHint ?? (shouldUseDefaultBinding ? resolvedBinding?.factoryAddress : undefined);
-  const runtimeSnapshot = hostRuntime?.snapshot ?? null;
-  const runtimeFactoryAddress = hostRuntime?.addresses.factoryAddress ?? requestedFactoryAddress ?? previewDefaults?.factoryAddress ?? resolvedBinding?.factoryAddress;
+  const runtimeSnapshot = useMockPreview ? null : (hostRuntime?.snapshot ?? null);
+  const runtimeFactoryAddress = useMockPreview
+    ? manifest.match.bindings[0]?.factoryAddress
+    : (hostRuntime?.addresses.factoryAddress ?? requestedFactoryAddress ?? previewDefaults?.factoryAddress ?? resolvedBinding?.factoryAddress);
   const chainFactoryAddress = useMemo(() => resolveChainFactoryAddress(runtimeSnapshot), [runtimeSnapshot]);
-  const runtimeVaultAddress =
-    hostRuntime?.addresses.vaultAddress ??
-    requestedVaultAddress ??
-    previewDefaults?.vaultAddress ??
-    resolvedBinding?.vaultAddresses?.[0] ??
-    (usingNeutralPreviewFixture ? PREVIEW_VAULT_ADDRESS : undefined);
+  const runtimeVaultAddress = useMockPreview
+    ? PREVIEW_VAULT_ADDRESS
+    : (hostRuntime?.addresses.vaultAddress ??
+      requestedVaultAddress ??
+      previewDefaults?.vaultAddress ??
+      resolvedBinding?.vaultAddresses?.[0] ??
+      (usingNeutralPreviewFixture ? PREVIEW_VAULT_ADDRESS : undefined));
   const chainVaultAddress = useMemo(() => resolveChainVaultAddress(runtimeSnapshot), [runtimeSnapshot]);
   const factoryAddressForManifestCheck = chainFactoryAddress ?? runtimeFactoryAddress;
   const vaultAddressForManifestCheck = chainVaultAddress ?? requestedVaultAddress ?? previewDefaults?.vaultAddress ?? (requestedFactoryAddress ? undefined : runtimeVaultAddress);
   const manifestBindingMismatch = useMemo(
     () =>
-      isManifestBindingMismatch(manifest, {
-        chainId: previewChainId,
-        factoryAddress: factoryAddressForManifestCheck,
-        vaultAddress: vaultAddressForManifestCheck,
-        tokenAddress: runtimeTokenAddress,
-      }),
-    [factoryAddressForManifestCheck, manifest, previewChainId, runtimeTokenAddress, vaultAddressForManifestCheck],
+      useMockPreview
+        ? false
+        : isManifestBindingMismatch(manifest, {
+            chainId: previewChainId,
+            factoryAddress: factoryAddressForManifestCheck,
+            vaultAddress: vaultAddressForManifestCheck,
+            tokenAddress: runtimeTokenAddress,
+          }),
+    [factoryAddressForManifestCheck, manifest, previewChainId, runtimeTokenAddress, useMockPreview, vaultAddressForManifestCheck],
   );
   const hostPresentationFetcher = useMemo(() => createLocalHostPresentationFetcher(), []);
 
   useEffect(() => {
-    if (!publicClient || !isValidTokenAddress(runtimeTokenAddress)) {
+    if (useMockPreview || !publicClient || !isValidTokenAddress(runtimeTokenAddress)) {
       setHostRuntime(null);
       return;
     }
@@ -397,16 +412,16 @@ export function FlapPreviewShell({ folderName, manifest, i18n, children }: FlapP
     return () => {
       cancelled = true;
     };
-  }, [hostPresentationFetcher, publicClient, previewChainId, requestedVaultAddress, runtimeFactoryHint, runtimePolicy, runtimeTokenAddress]);
+  }, [hostPresentationFetcher, publicClient, previewChainId, requestedVaultAddress, runtimeFactoryHint, runtimePolicy, runtimeTokenAddress, useMockPreview]);
 
   const hostOverrideActive = useMemo(() => hasPreviewHostOverride(searchParams), [searchParams]);
 
   const runtimeContextOverrides = useMemo<VaultRuntimeContextOverrides>(() => {
-    const tokenName = hostRuntime?.tokenName ?? undefined;
+    const tokenName = useMockPreview ? "Silver String Vault Preview" : (hostRuntime?.tokenName ?? undefined);
     const tokenAddress = runtimeTokenAddress;
     const factoryAddress = runtimeFactoryAddress;
     const vaultAddress = runtimeVaultAddress;
-    const previewFixture = tokenAddress === PREVIEW_TOKEN_ADDRESS && vaultAddress === PREVIEW_VAULT_ADDRESS;
+    const previewFixture = useMockPreview || (tokenAddress === PREVIEW_TOKEN_ADDRESS && vaultAddress === PREVIEW_VAULT_ADDRESS);
     const tokenImageUrl = readStringParam(searchParams, "tokenImageUrl") ?? hostRuntime?.tokenImageUrl ?? (previewFixture ? PREVIEW_TOKEN_IMAGE_URL : undefined);
     const tokenDetailHref = readStringParam(searchParams, "tokenDetailHref") ?? hostRuntime?.tokenDetailHref;
     const chainHref = readStringParam(searchParams, "chainHref") ?? hostRuntime?.chainHref;
@@ -428,7 +443,7 @@ export function FlapPreviewShell({ folderName, manifest, i18n, children }: FlapP
       tokenAddress,
       vaultAddress,
       userAddress: previewWallet?.address,
-      tokenSymbol: hostRuntime?.tokenSymbol ?? "TOKEN",
+      tokenSymbol: useMockPreview ? "TEST" : (hostRuntime?.tokenSymbol ?? "TOKEN"),
       tokenName,
       tokenImageUrl,
       explorerBaseUrl: readStringParam(searchParams, "explorerBaseUrl", "explorer"),
@@ -461,6 +476,7 @@ export function FlapPreviewShell({ folderName, manifest, i18n, children }: FlapP
     runtimeTokenAddress,
     runtimeVaultAddress,
     searchParams,
+    useMockPreview,
     vaultAddressForManifestCheck,
   ]);
 

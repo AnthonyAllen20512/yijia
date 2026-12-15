@@ -109,370 +109,300 @@ function SilverMark() {
   );
 }
 
-const LAUNCH_VERT_SHADER = `
-precision highp float;
-attribute vec2 a_uv;
-attribute vec2 a_meta;
-uniform float u_time;
-uniform float u_dpr;
-uniform vec2 u_mouse;
-uniform float u_intensity;
-varying vec3 v_color;
-varying float v_alpha;
-
-void main() {
-  float t = u_time;
-  float seed = a_meta.x;
-  float kind = a_meta.y;
-
-  vec2 ndc;
-  float persp = 1.0;
-  float crest = 0.5;
-  float sizeBase = 2.4;
-  vec3 col = vec3(0.55, 0.82, 1.0);
-  float alphaBase = 0.6;
-
-  if (kind < 0.25) {
-    float u = a_uv.x;
-    float v = a_uv.y;
-    float uu = u + (seed - 0.5) * 0.016;
-    float vv = v + (fract(seed * 17.3) - 0.5) * 0.032;
-
-    float spineY =
-      uu * 0.38 +
-      sin(uu * 2.35 - t * 0.56) * 0.16 +
-      cos(uu * 1.25 + t * 0.32) * 0.08;
-
-    float twist = uu * 2.15 + t * 0.38 + sin(uu * 2.8 - t * 0.44) * 0.4;
-    float ripple = sin(uu * 4.8 + vv * 3.1 - t * 0.95) * 0.05 + cos(uu * 3.1 - vv * 4.0 + t * 0.65) * 0.032;
-    float yOff = vv * 0.34 * cos(twist) + ripple;
-    float zDepth = 2.25 + vv * 0.56 * sin(twist) + cos(uu * 2.2 - t * 0.4) * 0.15;
-
-    persp = 2.25 / max(1.15, zDepth);
-    ndc = vec2(
-      (uu * 1.12 + vv * 0.07 * sin(twist)) * (0.86 + 0.14 * persp) + u_mouse.x * 0.045 * (persp - 0.72),
-      (spineY + yOff) * (0.76 + 0.24 * persp) + u_mouse.y * 0.038 * (persp - 0.72)
-    );
-
-    float foldSheen = 1.0 - abs(cos(twist));
-    float waveGlint = pow(0.5 + 0.5 * sin(uu * 5.2 - t * 1.35 + vv * 2.4), 3.0);
-    crest = clamp(0.35 * foldSheen + 0.65 * waveGlint, 0.0, 1.0);
-
-    vec3 deepCyan = vec3(0.16, 0.64, 1.0);
-    vec3 icePearl = vec3(0.76, 0.93, 1.0);
-    vec3 champGold = vec3(1.0, 0.78, 0.38);
-
-    float gradMix = smoothstep(-0.85, 0.85, uu + 0.25 * sin(t * 0.32 + vv * 1.5));
-    col = mix(deepCyan, champGold, gradMix * 0.78);
-    col = mix(col, icePearl, smoothstep(0.45, 0.95, crest) * 0.58);
-
-    float edgeV = 1.0 - pow(abs(v), 2.4);
-    float twinkle = 0.68 + 0.32 * sin(t * (1.8 + seed * 2.8) + seed * 41.2);
-    sizeBase = mix(1.8, 3.6, crest) * (0.75 + 0.42 * fract(seed * 9.7));
-    alphaBase = (0.32 + 0.52 * crest) * (0.32 + 0.68 * edgeV) * twinkle;
-  } else if (kind < 0.75) {
-    float u = a_uv.x;
-    float v = a_uv.y;
-    float uu = u + (seed - 0.5) * 0.018;
-    float vv = v + (fract(seed * 23.1) - 0.5) * 0.036;
-
-    float spineY =
-      -uu * 0.34 +
-      cos(uu * 2.1 + t * 0.48) * 0.17 +
-      sin(uu * 1.4 - t * 0.28) * 0.085;
-
-    float twist = -uu * 1.95 + t * 0.32 + 1.35 + cos(uu * 2.4 + t * 0.36) * 0.36;
-    float ripple = cos(uu * 4.2 - vv * 3.4 + t * 0.85) * 0.045;
-    float yOff = vv * 0.36 * cos(twist) + ripple;
-    float zDepth = 2.55 + vv * 0.52 * sin(twist) + sin(uu * 2.0 + t * 0.36) * 0.15;
-
-    persp = 2.25 / max(1.3, zDepth);
-    ndc = vec2(
-      (uu * 1.12 - vv * 0.06 * sin(twist)) * (0.86 + 0.14 * persp) + u_mouse.x * 0.035 * (persp - 0.68),
-      (spineY + yOff) * (0.78 + 0.22 * persp) + u_mouse.y * 0.028 * (persp - 0.68)
-    );
-
-    float foldSheen = 1.0 - abs(cos(twist));
-    float waveGlint = pow(0.5 + 0.5 * cos(uu * 4.6 + t * 1.15 - vv * 2.2), 3.0);
-    crest = clamp(0.4 * foldSheen + 0.6 * waveGlint, 0.0, 1.0);
-
-    vec3 sapphire = vec3(0.24, 0.48, 1.0);
-    vec3 emerald = vec3(0.26, 0.90, 0.72);
-    vec3 paleSilver = vec3(0.74, 0.88, 1.0);
-
-    float gradMix = smoothstep(-0.9, 0.9, uu + 0.3 * cos(t * 0.28 + vv));
-    col = mix(sapphire, emerald, gradMix * 0.82);
-    col = mix(col, paleSilver, smoothstep(0.5, 0.95, crest) * 0.5);
-
-    float edgeV = 1.0 - pow(abs(v), 2.3);
-    float twinkle = 0.65 + 0.35 * cos(t * (1.6 + seed * 2.4) + seed * 37.9);
-    sizeBase = mix(1.6, 3.2, crest) * (0.75 + 0.38 * fract(seed * 13.3));
-    alphaBase = (0.28 + 0.44 * crest) * (0.30 + 0.70 * edgeV) * twinkle;
-  } else {
-    float driftX = mod(a_uv.x + t * (0.022 + seed * 0.028) + 1.1, 2.2) - 1.1;
-    float driftY = mod(a_uv.y + t * (0.018 + fract(seed * 5.7) * 0.03) + 1.1, 2.2) - 1.1;
-    float zDepth = 1.4 + fract(seed * 11.9) * 2.4;
-    persp = 2.25 / zDepth;
-
-    ndc = vec2(
-      driftX + sin(t * 0.46 + seed * 12.56) * 0.035 + u_mouse.x * 0.055 * (persp - 0.65),
-      driftY + cos(t * 0.38 + seed * 9.42) * 0.035 + u_mouse.y * 0.045 * (persp - 0.65)
-    );
-
-    float twinkle = pow(0.5 + 0.5 * sin(t * (1.5 + seed * 3.0) + seed * 53.0), 2.0);
-    col = seed > 0.66 ? vec3(1.0, 0.82, 0.48) : seed > 0.33 ? vec3(0.52, 0.86, 1.0) : vec3(0.45, 0.94, 0.78);
-    sizeBase = mix(1.6, 4.0, fract(seed * 19.1)) * (0.65 + 0.5 * twinkle);
-    alphaBase = (0.25 + 0.6 * twinkle) * smoothstep(3.8, 1.4, zDepth);
-  }
-
-  gl_Position = vec4(ndc, 0.0, 1.0);
-  gl_PointSize = clamp(sizeBase * persp * u_dpr * 1.42, 1.5, 12.5);
-  v_color = col;
-  v_alpha = clamp(alphaBase * u_intensity, 0.0, 0.9);
-}
-`;
-
-const LAUNCH_FRAG_SHADER = `
-precision highp float;
-varying vec3 v_color;
-varying float v_alpha;
-
-void main() {
-  vec2 c = gl_PointCoord - vec2(0.5);
-  float r2 = dot(c, c);
-  if (r2 > 0.25) discard;
-  float core = exp(-r2 * 38.0);
-  float halo = exp(-r2 * 9.5) * 0.46;
-  float a = (core + halo) * v_alpha;
-  vec3 col = v_color + vec3(0.28) * core;
-  gl_FragColor = vec4(col, a);
-}
-`;
-
-function createLaunchShaderProgram(gl: WebGLRenderingContext): WebGLProgram | null {
-  const compile = (type: number, src: string) => {
-    const shader = gl.createShader(type);
-    if (!shader) return null;
-    gl.shaderSource(shader, src);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      gl.deleteShader(shader);
-      return null;
-    }
-    return shader;
-  };
-  const vs = compile(gl.VERTEX_SHADER, LAUNCH_VERT_SHADER);
-  const fs = compile(gl.FRAGMENT_SHADER, LAUNCH_FRAG_SHADER);
-  if (!vs || !fs) {
-    if (vs) gl.deleteShader(vs);
-    if (fs) gl.deleteShader(fs);
-    return null;
-  }
-  const program = gl.createProgram();
-  if (!program) return null;
-  gl.attachShader(program, vs);
-  gl.attachShader(program, fs);
-  gl.linkProgram(program);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    gl.deleteProgram(program);
-    return null;
-  }
-  return program;
-}
-
-function buildLaunchParticleRibbonGeometry(u1: number, v1: number, u2: number, v2: number, dustCount: number) {
-  const total = u1 * v1 + u2 * v2 + dustCount;
-  const data = new Float32Array(total * 4);
-  let ptr = 0;
-
-  const hash = (n: number) => {
-    const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
-    return x - Math.floor(x);
-  };
-
-  for (let i = 0; i < u1; i++) {
-    const u = (i / Math.max(1, u1 - 1)) * 2 - 1;
-    for (let j = 0; j < v1; j++) {
-      const v = (j / Math.max(1, v1 - 1)) * 2 - 1;
-      const idx = i * v1 + j;
-      data[ptr++] = u;
-      data[ptr++] = v;
-      data[ptr++] = hash(idx * 1.37 + 11.1);
-      data[ptr++] = 0.0;
-    }
-  }
-
-  const base2 = u1 * v1;
-  for (let i = 0; i < u2; i++) {
-    const u = (i / Math.max(1, u2 - 1)) * 2 - 1;
-    for (let j = 0; j < v2; j++) {
-      const v = (j / Math.max(1, v2 - 1)) * 2 - 1;
-      const idx = base2 + i * v2 + j;
-      data[ptr++] = u;
-      data[ptr++] = v;
-      data[ptr++] = hash(idx * 1.73 + 29.7);
-      data[ptr++] = 0.5;
-    }
-  }
-
-  const base3 = base2 + u2 * v2;
-  for (let i = 0; i < dustCount; i++) {
-    const idx = base3 + i;
-    data[ptr++] = hash(idx * 2.11 + 5.3) * 2.2 - 1.1;
-    data[ptr++] = hash(idx * 3.17 + 17.9) * 2.2 - 1.1;
-    data[ptr++] = hash(idx * 4.31 + 41.3);
-    data[ptr++] = 1.0;
-  }
-
-  return { data, count: total };
-}
-
-// GPU WebGL 3D flowing particle ribbon sculpture matching the Vault main canvas
+// Dual-pass optical bloom 3D particle-bead silk wave sculpture matching the Vault main canvas
 function SilverLaunchCanvas({ playing }: { playing: boolean }) {
-  const glCanvasRef = useRef<HTMLCanvasElement>(null);
-  const fxCanvasRef = useRef<HTMLCanvasElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const veilRef = useRef<HTMLCanvasElement>(null);
+  const bloomRef = useRef<HTMLCanvasElement>(null);
   const elapsed = useRef(0);
 
   useEffect(() => {
-    const glCanvas = glCanvasRef.current;
-    const fxCanvas = fxCanvasRef.current;
-    if (!glCanvas || !fxCanvas) return;
+    const canvas = canvasRef.current;
+    const veil = veilRef.current;
+    const bloom = bloomRef.current;
+    if (!canvas || !veil || !bloom) return;
 
-    const gl = glCanvas.getContext("webgl", { alpha: true, premultipliedAlpha: false, antialias: false, powerPreference: "high-performance" });
-    const fx = fxCanvas.getContext("2d");
-    if (!fx) return;
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const ink = veil.getContext("2d");
+    const glow = bloom.getContext("2d");
+    if (!ctx || !ink || !glow) return;
 
-    let program: WebGLProgram | null = null;
-    let buf: WebGLBuffer | null = null;
-    let particleCount = 0;
-    let uTime: WebGLUniformLocation | null = null;
-    let uDpr: WebGLUniformLocation | null = null;
-    let uMouse: WebGLUniformLocation | null = null;
-    let uIntensity: WebGLUniformLocation | null = null;
-
-    if (gl) {
-      program = createLaunchShaderProgram(gl);
-      if (program) {
-        const geom = buildLaunchParticleRibbonGeometry(118, 34, 96, 28, 1600);
-        particleCount = geom.count;
-        buf = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-        gl.bufferData(gl.ARRAY_BUFFER, geom.data, gl.STATIC_DRAW);
-        const aUv = gl.getAttribLocation(program, "a_uv");
-        const aMeta = gl.getAttribLocation(program, "a_meta");
-        gl.enableVertexAttribArray(aUv);
-        gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 0);
-        gl.enableVertexAttribArray(aMeta);
-        gl.vertexAttribPointer(aMeta, 2, gl.FLOAT, false, 16, 8);
-        uTime = gl.getUniformLocation(program, "u_time");
-        uDpr = gl.getUniformLocation(program, "u_dpr");
-        uMouse = gl.getUniformLocation(program, "u_mouse");
-        uIntensity = gl.getUniformLocation(program, "u_intensity");
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-      }
-    }
-
-    const { sin, cos, PI, abs, max, min } = Math;
+    const { sin, cos, pow, PI, hypot, max, min, abs } = Math;
+    const N = 120;
     let W = 0;
     let H = 0;
-    let dprNow = 1;
+    let ratio = 1;
     let visible = true;
     let disposed = false;
     let frame = 0;
     let last: number | undefined;
-    const mouseTarget = { x: 0, y: 0 };
-    const mouseSmooth = { x: 0, y: 0 };
 
-    const onPointerMove = (e: PointerEvent) => {
-      if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
-      mouseTarget.x = (e.clientX / window.innerWidth) * 2 - 1;
-      mouseTarget.y = -((e.clientY / window.innerHeight) * 2 - 1);
+    const hash = (n: number) => {
+      const x = sin(n * 127.1 + 311.7) * 43758.5453123;
+      return x - Math.floor(x);
     };
-    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    const wavePearls = Array.from({ length: 340 }, (_, i) => ({
+      layer: i < 210 ? 0 : 1,
+      u0: hash(i * 1.31 + 3.7),
+      v: hash(i * 2.19 + 11.3) * 2 - 1,
+      speed: 0.04 + hash(i * 3.73 + 7.1) * 0.065,
+      size: 1.2 + hash(i * 4.17 + 19.9) * 2.6,
+      phase: hash(i * 5.23 + 23.1) * PI * 2,
+      goldBias: hash(i * 6.41 + 31.7),
+      flare: i % 13 === 0,
+    }));
+    const floatSparks = Array.from({ length: 56 }, (_, i) => ({
+      x: hash(i * 7.13 + 5.1),
+      y: hash(i * 8.29 + 13.7),
+      vx: (hash(i * 9.41 + 2.3) - 0.5) * 0.013,
+      vy: -0.008 - hash(i * 10.17 + 17.9) * 0.018,
+      r: 1.0 + hash(i * 11.37 + 29.1) * 2.0,
+      phase: hash(i * 12.71 + 41.3) * PI * 2,
+      gold: i % 3 === 0,
+    }));
 
-    const drawAtmosphere = (time: number, fallback: boolean) => {
-      fx.globalCompositeOperation = "source-over";
-      const bg = fx.createLinearGradient(0, 0, W, H);
-      bg.addColorStop(0, "#04060e");
-      bg.addColorStop(0.5, "#070b18");
-      bg.addColorStop(1, "#04060d");
-      fx.fillStyle = bg;
-      fx.fillRect(0, 0, W, H);
+    const aura = (x: number, y: number, rx: number, ry: number, rgb: string, alpha: number) => {
+      ctx.save();
+      ctx.translate(W * x, H * y);
+      ctx.scale(rx * W, ry * H);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g.addColorStop(0, `rgba(${rgb},${alpha})`);
+      g.addColorStop(0.55, `rgba(${rgb},${alpha * 0.32})`);
+      g.addColorStop(1, `rgba(${rgb},0)`);
+      ctx.fillStyle = g;
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
+    };
 
-      const glows: [number, number, number, string, number][] = [
-        [0.18 + sin(time * 0.25) * 0.035, 0.72, 0.46, "24,96,178", 0.2],
-        [0.78 - cos(time * 0.22) * 0.035, 0.26, 0.44, "196,138,54", 0.15],
-        [0.24 + cos(time * 0.2) * 0.03, 0.24, 0.4, "32,84,158", 0.15],
-        [0.76 - sin(time * 0.24) * 0.03, 0.76, 0.42, "24,132,108", 0.14],
-      ];
-      fx.save();
-      fx.globalCompositeOperation = "lighter";
-      for (const [gx, gy, gr, rgb, a] of glows) {
-        const rad = max(W, H) * gr;
-        const g = fx.createRadialGradient(W * gx, H * gy, 0, W * gx, H * gy, rad);
-        g.addColorStop(0, `rgba(${rgb},${a})`);
-        g.addColorStop(1, `rgba(${rgb},0)`);
-        fx.fillStyle = g;
-        fx.fillRect(0, 0, W, H);
+    const buildSpine = (time: number, layer: number) => {
+      const t = time * (layer === 0 ? 0.42 : 0.36) + layer * 2.4;
+      const top = layer === 1;
+      const spine: Array<{ x: number; y: number; width: number; spin: number; u: number; nx: number; ny: number }> = [];
+      for (let i = 0; i <= N; i++) {
+        const u = i / N;
+        const k = 1 - u;
+        const x = top ? -0.22 + 1.44 * u : -0.2 + 1.48 * u - 0.08 * sin(PI * u);
+        const a = sin(t * 1.05 - u * 5.0);
+        const b = cos(t * 0.72 - u * 3.4);
+        const y = top
+          ? 0.08 + 1.38 * k * k * u - 0.45 * k * u * u - 0.14 * u * u * u + 0.05 * a + 0.025 * b
+          : 0.98 * k * k * k + 0.38 * 3 * k * k * u + 1.56 * 3 * k * u * u - 0.88 * u * u * u + 0.07 * a + 0.044 * b;
+        const width = top ? 0.2 + 0.08 * cos(3.8 * u - t * 0.5) : 0.26 + 0.09 * sin(5.4 * u + t * 0.42);
+        const spin = top ? u * 6.0 + 0.3 + 0.45 * a : 7.2 * u - 0.85 + 0.36 * a + 0.18 * b;
+        spine.push({ x, y, width, spin, u, nx: 0, ny: 0 });
       }
+      for (let i = 0; i <= N; i++) {
+        const prev = spine[max(0, i - 1)];
+        const next = spine[min(N, i + 1)];
+        const dx = (next.x - prev.x) * ratio;
+        const dy = next.y - prev.y;
+        const l = hypot(dx, dy) || 1;
+        spine[i].nx = -dy / l;
+        spine[i].ny = dx / l;
+      }
+      return { spine, t };
+    };
 
-      if (fallback) {
-        const uSteps = 60;
-        const vSteps = 18;
-        for (let stream = 0; stream < 2; stream++) {
-          for (let i = 0; i < uSteps; i++) {
-            const u = (i / (uSteps - 1)) * 2 - 1;
-            const spineY = stream === 0
-              ? u * 0.38 + sin(u * 2.35 - time * 0.56) * 0.16
-              : -u * 0.34 + cos(u * 2.1 + time * 0.48) * 0.17;
-            const twist = stream === 0 ? u * 2.15 + time * 0.38 : -u * 1.95 + time * 0.32 + 1.35;
-            for (let j = 0; j < vSteps; j++) {
-              const v = (j / (vSteps - 1)) * 2 - 1;
-              const yOff = v * 0.34 * cos(twist);
-              const px = (0.5 + u * 0.54) * W;
-              const py = (0.5 - (spineY + yOff) * 0.48) * H;
-              const sheen = 1 - abs(cos(twist));
-              const alpha = (0.24 + 0.48 * sheen) * (1 - abs(v) ** 2.2);
-              const rad = max(1, (1.4 + 1.6 * sheen) * dprNow);
-              fx.fillStyle = stream === 0
-                ? (u > 0.1 ? `rgba(255,208,128,${alpha.toFixed(3)})` : `rgba(110,206,255,${alpha.toFixed(3)})`)
-                : `rgba(88,218,186,${(alpha * 0.78).toFixed(3)})`;
-              fx.beginPath();
-              fx.arc(px, py, rad, 0, PI * 2);
-              fx.fill();
-            }
+    const projectOnSpine = (
+      spine: Array<{ x: number; y: number; width: number; spin: number; u: number; nx: number; ny: number }>,
+      u: number,
+      v: number,
+      t: number,
+    ) => {
+      const clampedU = max(0, min(1, u));
+      const idx = min(N - 1, Math.floor(clampedU * N));
+      const frac = clampedU * N - idx;
+      const a = spine[idx];
+      const b = spine[idx + 1];
+      const cx = a.x + (b.x - a.x) * frac;
+      const cy = a.y + (b.y - a.y) * frac;
+      const cw = a.width + (b.width - a.width) * frac;
+      const cspin = a.spin + (b.spin - a.spin) * frac;
+      const cnx = a.nx + (b.nx - a.nx) * frac;
+      const cny = a.ny + (b.ny - a.ny) * frac;
+
+      const theta = cspin + v * 0.78 + 0.12 * sin(2.4 * v + 5.4 * clampedU - t);
+      const lateral = cw * (v * cos(theta) + 0.1 * sin(v * 3.8 + 6.2 * clampedU - t));
+      const depth = cw * v * sin(theta);
+      const persp = 1 / (1 - 0.34 * depth);
+      const x = (cx - 0.5 + (cnx * lateral) / ratio) * persp + 0.5;
+      const y = (cy - 0.5 + cny * lateral) * persp + 0.5;
+      return { px: W * x, py: H * y, persp, fold: 1 - abs(cos(theta)) };
+    };
+
+    const drawParticleSilkWave = (
+      time: number,
+      layer: number,
+      count: number,
+      strength: number,
+      spineData: { spine: Array<{ x: number; y: number; width: number; spin: number; u: number; nx: number; ny: number }>; t: number },
+    ) => {
+      const { spine, t } = spineData;
+      const isHero = layer === 0;
+      const scaleH = max(0.82, H / 1100);
+
+      for (let j = 0; j < count; j++) {
+        const f = j / (count - 1);
+        const v = f * 2 - 1;
+        const rand = abs(sin(j * 118.17) * 4293.3) % 1;
+        const glint = pow(0.5 + 0.5 * cos(v * 4.8 + t * 2.0), 12);
+        const power = strength * (0.76 + 0.18 * rand + 0.26 * glint) * (0.35 + 0.65 * sin(f * PI) ** 0.45);
+
+        const g = ink.createLinearGradient(0, 0, W, 0);
+        for (let m = 0; m <= 10; m++) {
+          const p = m / 10;
+          const shimmer = pow(0.5 + 0.5 * cos(8.2 * p - t * 1.55 + v * 1.8 + layer), 6);
+          const base = (0.14 + 0.42 * shimmer + 0.16 * glint) * power;
+          let r: number;
+          let gr: number;
+          let bl: number;
+          if (isHero) {
+            const goldMix = max(0, min(1, (p - 0.28) * 1.35));
+            r = Math.round(62 + 193 * goldMix + 42 * shimmer * (1 - goldMix));
+            gr = Math.round(188 + 26 * goldMix + 40 * shimmer);
+            bl = Math.round(255 - 122 * goldMix + 68 * shimmer * goldMix);
+          } else {
+            const mintMix = max(0, min(1, p * 1.15));
+            r = Math.round(52 + 24 * mintMix + 95 * shimmer);
+            gr = Math.round(132 + 102 * mintMix + 20 * shimmer);
+            bl = Math.round(255 - 62 * mintMix + 40 * shimmer);
           }
+          g.addColorStop(p, `rgba(${min(255, r)},${min(255, gr)},${min(255, bl)},${min(1, base).toFixed(3)})`);
         }
+
+        ink.strokeStyle = g;
+        ink.lineWidth = (0.74 + 0.3 * rand + (j % 11 === 0 ? 0.5 : 0)) * scaleH;
+
+        if (j % 3 !== 0) {
+          const bead = (1.5 + rand * 2.0) * scaleH;
+          const gap = (4.4 + rand * 5.6) * scaleH;
+          ink.setLineDash([bead, gap]);
+          ink.lineDashOffset = -(time * (34 + rand * 46) + j * 13);
+          ink.lineCap = "round";
+        } else {
+          ink.setLineDash([]);
+          ink.lineCap = "butt";
+        }
+
+        ink.beginPath();
+        for (let i = 0; i <= N; i++) {
+          const c = spine[i];
+          const u = c.u;
+          const theta = c.spin + v * 0.78 + 0.12 * sin(2.4 * v + 5.4 * u - t);
+          const lateral = c.width * (v * cos(theta) + 0.1 * sin(v * 3.8 + 6.2 * u - t));
+          const depth = c.width * v * sin(theta);
+          const persp = 1 / (1 - 0.34 * depth);
+          const x = (c.x - 0.5 + (c.nx * lateral) / ratio) * persp + 0.5;
+          const y = (c.y - 0.5 + c.ny * lateral) * persp + 0.5;
+          if (i === 0) ink.moveTo(W * x, H * y);
+          else ink.lineTo(W * x, H * y);
+        }
+        ink.stroke();
       }
-      fx.restore();
+      ink.setLineDash([]);
     };
 
     const draw = (time: number) => {
-      mouseSmooth.x += (mouseTarget.x - mouseSmooth.x) * 0.05;
-      mouseSmooth.y += (mouseTarget.y - mouseSmooth.y) * 0.05;
+      const scaleH = max(0.82, H / 1080);
+      ctx.globalCompositeOperation = "source-over";
+      const bg = ctx.createLinearGradient(0, 0, W, H);
+      bg.addColorStop(0, "#04060f");
+      bg.addColorStop(0.5, "#070b1a");
+      bg.addColorStop(1, "#040610");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
 
-      const hasWebGl = Boolean(gl && program && particleCount > 0);
-      drawAtmosphere(time, !hasWebGl);
+      aura(0.14, 0.78, 0.56, 0.5, "24,96,184", 0.3);
+      aura(0.82, 0.24, 0.52, 0.48, "196,134,48", 0.22);
+      aura(0.18, 0.2, 0.46, 0.42, "32,82,168", 0.2);
+      aura(0.84, 0.84, 0.48, 0.46, "24,142,118", 0.18);
 
-      if (gl && program && particleCount > 0) {
-        gl.viewport(0, 0, W, H);
-        gl.clearColor(0, 0, 0, 0);
-        gl.clear(gl.COLOR_BUFFER_BIT);
-        gl.useProgram(program);
-        gl.uniform1f(uTime, time);
-        gl.uniform1f(uDpr, dprNow);
-        gl.uniform2f(uMouse, mouseSmooth.x, mouseSmooth.y);
-        gl.uniform1f(uIntensity, 0.8);
-        gl.drawArrays(gl.POINTS, 0, particleCount);
+      ink.clearRect(0, 0, W, H);
+      ink.globalCompositeOperation = "lighter";
+
+      const heroSpine = buildSpine(time, 0);
+      const secSpine = buildSpine(time, 1);
+
+      drawParticleSilkWave(time, 1, 42, 0.42, secSpine);
+      drawParticleSilkWave(time, 0, 72, 0.68, heroSpine);
+
+      for (const p of wavePearls) {
+        const sp = p.layer === 0 ? heroSpine : secSpine;
+        const u = (p.u0 + time * p.speed) % 1;
+        const proj = projectOnSpine(sp.spine, u, p.v, sp.t);
+        const twinkle = 0.45 + 0.55 * pow(0.5 + 0.5 * sin(time * 2.5 + p.phase), 2);
+        const rad = p.size * proj.persp * scaleH * (0.72 + 0.5 * proj.fold);
+        const alpha = min(1, (0.36 + 0.52 * proj.fold) * twinkle);
+
+        const rgb =
+          p.layer === 0
+            ? u + p.goldBias * 0.35 > 0.62
+              ? "255,212,136"
+              : "118,218,255"
+            : p.goldBias > 0.55
+              ? "112,238,196"
+              : "126,186,255";
+
+        const g = ink.createRadialGradient(proj.px, proj.py, 0, proj.px, proj.py, rad * 3.2);
+        g.addColorStop(0, `rgba(255,255,255,${(0.85 * alpha).toFixed(3)})`);
+        g.addColorStop(0.32, `rgba(${rgb},${(0.62 * alpha).toFixed(3)})`);
+        g.addColorStop(1, `rgba(${rgb},0)`);
+        ink.fillStyle = g;
+        ink.beginPath();
+        ink.arc(proj.px, proj.py, rad * 3.2, 0, PI * 2);
+        ink.fill();
+
+        if (p.flare && alpha > 0.65) {
+          const arm = rad * 4.4 * twinkle;
+          ink.strokeStyle = `rgba(${rgb},${(0.5 * alpha).toFixed(3)})`;
+          ink.lineWidth = max(0.7, 0.75 * scaleH);
+          ink.beginPath();
+          ink.moveTo(proj.px - arm, proj.py);
+          ink.lineTo(proj.px + arm, proj.py);
+          ink.moveTo(proj.px, proj.py - arm);
+          ink.lineTo(proj.px, proj.py + arm);
+          ink.stroke();
+        }
       }
+
+      for (const s of floatSparks) {
+        const sx = ((s.x + time * s.vx) % 1 + 1) % 1;
+        const sy = ((s.y + time * s.vy) % 1 + 1) % 1;
+        const tw = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(time * 2.0 + s.phase), 2);
+        const rad = s.r * scaleH;
+        const px = sx * W;
+        const py = sy * H;
+        const rgb = s.gold ? "255,212,138" : "136,216,255";
+        const g = ink.createRadialGradient(px, py, 0, px, py, rad * 3.2);
+        g.addColorStop(0, `rgba(255,255,255,${(0.78 * tw).toFixed(3)})`);
+        g.addColorStop(0.35, `rgba(${rgb},${(0.48 * tw).toFixed(3)})`);
+        g.addColorStop(1, `rgba(${rgb},0)`);
+        ink.fillStyle = g;
+        ink.beginPath();
+        ink.arc(px, py, rad * 3.2, 0, PI * 2);
+        ink.fill();
+      }
+
+      ctx.globalCompositeOperation = "lighter";
+      glow.clearRect(0, 0, bloom.width, bloom.height);
+      glow.drawImage(veil, 0, 0, bloom.width, bloom.height);
+      ctx.globalAlpha = 0.32;
+      ctx.drawImage(bloom, 0, 0, W, H);
+      glow.filter = `blur(${max(1.1, H * 0.0044)}px)`;
+      glow.globalCompositeOperation = "copy";
+      glow.drawImage(bloom, 0, 0);
+      glow.globalCompositeOperation = "source-over";
+      glow.filter = "none";
+      ctx.globalAlpha = 0.58;
+      ctx.drawImage(bloom, 0, 0, W, H);
+      ctx.globalAlpha = 0.85;
+      ctx.drawImage(veil, 0, 0);
+      ctx.globalAlpha = 1;
     };
 
     const tick = (now: number) => {
       if (disposed || !playing || !visible || !W || !H) return;
-      if (last === undefined || now - last >= 24) {
+      if (last === undefined || now - last >= 32) {
         if (last !== undefined) elapsed.current += min(0.08, (now - last) / 1000);
         last = now;
         draw(elapsed.current);
@@ -489,20 +419,24 @@ function SilverLaunchCanvas({ playing }: { playing: boolean }) {
 
     const fit = () => {
       if (disposed) return;
-      const width = fxCanvas.clientWidth;
-      const height = fxCanvas.clientHeight;
-      const dpr = min(typeof devicePixelRatio === "number" ? devicePixelRatio || 1 : 1, 2);
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      const dpr = min(
+        typeof devicePixelRatio === "number" ? devicePixelRatio || 1 : 1,
+        2,
+        Math.sqrt(3.6e6 / max(1, width * height)),
+      );
       const w = Math.round(width * dpr);
       const h = Math.round(height * dpr);
-      if (W === w && H === h && dprNow === dpr) return;
+      if (W === w && H === h) return;
       W = w;
       H = h;
-      dprNow = dpr;
       if (W && H) {
-        fxCanvas.width = W;
-        fxCanvas.height = H;
-        glCanvas.width = W;
-        glCanvas.height = H;
+        canvas.width = veil.width = W;
+        canvas.height = veil.height = H;
+        ratio = max(0.74, W / H);
+        bloom.width = Math.ceil(W / 5);
+        bloom.height = Math.ceil(H / 5);
         draw(elapsed.current);
       }
       sync();
@@ -516,25 +450,21 @@ function SilverLaunchCanvas({ playing }: { playing: boolean }) {
       sync();
     });
     fit();
-    sizing?.observe(fxCanvas);
-    visibility?.observe(fxCanvas);
+    sizing?.observe(canvas);
+    visibility?.observe(canvas);
     return () => {
       disposed = true;
       if (frame) cancelAnimationFrame(frame);
-      window.removeEventListener("pointermove", onPointerMove);
       sizing?.disconnect();
       visibility?.disconnect();
-      if (gl) {
-        if (buf) gl.deleteBuffer(buf);
-        if (program) gl.deleteProgram(program);
-      }
     };
   }, [playing]);
 
   return (
     <>
-      <canvas ref={fxCanvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 h-full w-full" />
-      <canvas ref={glCanvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 h-full w-full" />
+      <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 h-full w-full" />
+      <canvas ref={veilRef} aria-hidden="true" className="pointer-events-none hidden" />
+      <canvas ref={bloomRef} aria-hidden="true" className="pointer-events-none hidden" />
     </>
   );
 }

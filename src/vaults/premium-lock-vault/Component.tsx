@@ -20,7 +20,7 @@ import { oracleErrorAbi, premiumReaderAbi, premiumVaultAbi } from "./VaultABI";
 
 // These are the two fixed external contracts declared in manifest.match.bindings.
 const BSC_READER = "0x00f469c5fee0504457fbf85fc7b4433edcfa8bb7";
-const BSC_TESTNET_READER = "0xDc080973000D81C158122533B4031e56e12BA491";
+const BSC_TESTNET_READER = "0xF68df29240906de42F931683F73519ba82F189A6";
 
 function resolvePremiumReader(context: FlapVaultSdk["context"]) {
   const { chainId, factoryAddress, manifest } = context;
@@ -743,7 +743,7 @@ function buildPreviewSnapshot(isDexListed: boolean, nowSec: number, chainId: num
     settledTicket(502n, "120000", 160),
     settledTicket(420n, "100000", 176),
   ].sort(oldestFirst);
-  const filtered = history.filter(ticket => ticketFilter === "all" || ticket.settled === (ticketFilter === "settled"));
+  const filtered = history.filter(ticket => ticketFilter === "all" || ticket.matured === (ticketFilter === "settled"));
   const ticketPageMeta = ticketWindow(filtered.length, ticketOffset, 0n);
 
   return {
@@ -1271,7 +1271,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
       // When total <= 50, AnchorVaultReader.userSummary already returned every user ticket in recentTickets.
       if (recentTickets.length === total) {
-        const filtered = recentTickets.filter((ticket) => (filter === "open" ? !ticket.settled : ticket.settled));
+        const filtered = recentTickets.filter((ticket) => (filter === "open" ? !ticket.matured : ticket.matured));
         const ticketPageMeta = ticketWindow(filtered.length, requested, block);
         return {
           pagedTickets: filtered.slice(ticketPageMeta.offset, ticketPageMeta.nextOffset),
@@ -1287,7 +1287,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         const { mapped, snapshotBlock } = await readWindow(cursor, 50, prevIdRef);
         latestBlock = snapshotBlock;
         for (const item of mapped) {
-          if (filter === "open" ? !item.settled : item.settled) {
+          if (filter === "open" ? !item.matured : item.matured) {
             allMatched.push(item);
           }
         }
@@ -1489,7 +1489,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             .map((item) => mapReaderTicket(item, lockDays, chainNow, releaseCycleSeconds(currentContext.chainId)))
             .sort(oldestFirst);
           if (!uSum.hasMoreTickets) {
-            activeTicketCount = activeTickets.filter((item) => !item.settled).length;
+            activeTicketCount = activeTickets.filter((item) => !item.matured).length;
           }
 
           if (uSum.totalTicketCount > 0n) {
@@ -3446,9 +3446,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 ) : active.pagedTickets.map(ticket => {
                   const expanded = expandedId === ticket.id;
                   const id = ticket.id.toString();
-                  // A ticket becomes settled as soon as its final release cycle is reached; unclaimed principal/dividends stay claimable.
-                  const status = t(ticket.settled ? "tickets.statusSettled" : "tickets.statusActive");
-                  const statusColor = ticket.settled ? "text-[#bbc3d8]" : "text-[#70e7ba]";
+                  // A ticket is completed as soon as its final release cycle is reached (matured); unclaimed principal/dividends stay claimable.
+                  const isDone = ticket.matured;
+                  const status = t(isDone ? "tickets.statusSettled" : "tickets.statusActive");
+                  const statusColor = isDone ? "text-[#bbc3d8]" : "text-[#70e7ba]";
                   const days = t(context.chainId === 97 ? "silver.minute" : "silver.day", undefined, {
                     day: ticket.currentDay, total: active.config.lockDays,
                   });
@@ -3473,8 +3474,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                           </button>
                         </th>
                         <td className="hidden text-center [@container(min-width:620px)]:table-cell [@container(max-width:800px)]:!px-0.5">
-                          <span className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 align-middle text-[11px] font-medium leading-[18px] [@container(min-width:800px)]:gap-1.5 [@container(min-width:800px)]:px-2 [@container(min-width:800px)]:text-xs ${statusColor} ${ticket.settled ? "bg-[#bbc3d8]/10" : "bg-[#6debb7]/10"}`}>
-                            {ticket.settled
+                          <span className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 align-middle text-[11px] font-medium leading-[18px] [@container(min-width:800px)]:gap-1.5 [@container(min-width:800px)]:px-2 [@container(min-width:800px)]:text-xs ${statusColor} ${isDone ? "bg-[#bbc3d8]/10" : "bg-[#6debb7]/10"}`}>
+                            {isDone
                               ? <Check aria-hidden="true" className="h-3 w-3" strokeWidth={2.5}/>
                               : <span aria-hidden="true" className="mx-[3px] h-1.5 w-1.5 rounded-full bg-current"/>}
                             {status}

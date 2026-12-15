@@ -553,6 +553,11 @@ export const premiumVaultAbi = [
   },
   {
     "type": "error",
+    "name": "InvalidMinStake",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "InvalidPremium",
     "inputs": []
   },

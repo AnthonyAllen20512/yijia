@@ -8,11 +8,13 @@ import { ZERO_ADDRESS, isValidAddress } from "@/src/sdk";
 import { StatusBadge } from "@/src/ui";
 
 const BPS_TOTAL = 10_000;
-const MAX_REFERRAL_TIER_BPS = 5_000; // 50% max per individual tier (Gen-1 & Gen-2 each 0% - 50%)
+const MAX_REFERRAL_TOTAL_BPS = 5_000; // 50% max combined Gen-1 + Gen-2 referral reward
 const DEFAULT_REFERRAL_GEN1_PCT = "10";
 const DEFAULT_REFERRAL_GEN2_PCT = "5";
 const MIN_STAKE_TOKENS = 1_000n;
+const MAX_MIN_STAKE_TOKENS = 30_000_000n; // 3% of standard 1B Flap token supply
 const MIN_STAKE_WEI = MIN_STAKE_TOKENS * 10n ** 18n;
+const MAX_MIN_STAKE_WEI = MAX_MIN_STAKE_TOKENS * 10n ** 18n;
 // Reserved uint160 value in PremiumConfig.normalize. Only used to reject form input.
 const DEAD_INVITER = 0xDEADn;
 const MAX_UINT256 = (1n << 256n) - 1n;
@@ -489,7 +491,11 @@ export default function PremiumLockVaultLaunchConfig({
     }
 
     const minStakeWeiBig = parseTokenWeiBigInt(minStake);
-    if (minStakeWeiBig === null || minStakeWeiBig < MIN_STAKE_WEI) {
+    if (
+      minStakeWeiBig === null ||
+      minStakeWeiBig < MIN_STAKE_WEI ||
+      minStakeWeiBig > MAX_MIN_STAKE_WEI
+    ) {
       fieldInvalid.minStakePrincipal = true;
       errors.push(t("launchConfig.errors.minStake"));
     }
@@ -522,13 +528,13 @@ export default function PremiumLockVaultLaunchConfig({
     const referralRateSumBps = referralEnabled ? (parsedGen1Bps ?? 0) + (parsedGen2Bps ?? 0) : 0;
     let resolvedRootInviter: string = ZERO_ADDRESS;
     if (referralEnabled) {
-      const gen1Bad = parsedGen1Bps === null || parsedGen1Bps < 0 || parsedGen1Bps > MAX_REFERRAL_TIER_BPS;
-      const gen2Bad = parsedGen2Bps === null || parsedGen2Bps < 0 || parsedGen2Bps > MAX_REFERRAL_TIER_BPS;
+      const gen1Bad = parsedGen1Bps === null || parsedGen1Bps < 0 || parsedGen1Bps > MAX_REFERRAL_TOTAL_BPS;
+      const gen2Bad = parsedGen2Bps === null || parsedGen2Bps < 0 || parsedGen2Bps > MAX_REFERRAL_TOTAL_BPS;
       if (gen1Bad || gen2Bad) {
         if (gen1Bad) fieldInvalid.referralGen1Bps = true;
         if (gen2Bad) fieldInvalid.referralGen2Bps = true;
         errors.push(t("launchConfig.errors.referralRates"));
-      } else if (parsedGen1Bps + parsedGen2Bps <= 0) {
+      } else if (parsedGen1Bps + parsedGen2Bps <= 0 || parsedGen1Bps + parsedGen2Bps > MAX_REFERRAL_TOTAL_BPS) {
         fieldInvalid.referralGen1Bps = true;
         fieldInvalid.referralGen2Bps = true;
         errors.push(t("launchConfig.errors.referralSum"));
@@ -755,7 +761,7 @@ export default function PremiumLockVaultLaunchConfig({
       setter(raw);
       return;
     }
-    setter(parsed > MAX_REFERRAL_TIER_BPS ? formatBpsToInput(MAX_REFERRAL_TIER_BPS) : raw);
+    setter(parsed > MAX_REFERRAL_TOTAL_BPS ? formatBpsToInput(MAX_REFERRAL_TOTAL_BPS) : raw);
   };
 
   const dailyReleaseText =
@@ -1135,8 +1141,8 @@ export default function PremiumLockVaultLaunchConfig({
                     <span className="text-[13px] font-medium text-[#f3f6ff]">
                       {t("launchConfig.fields.minStakePrincipal.label")}
                     </span>
-                    <span className={`shrink-0 whitespace-nowrap text-xs font-medium ${vaultInk.unit}`}>
-                      ≥ 1,000 {tokenLabel}
+                    <span className={`shrink-0 whitespace-nowrap text-xs font-medium tabular-nums ${vaultInk.unit}`}>
+                      1,000 – 30M {tokenLabel}
                     </span>
                   </div>
                   <div
@@ -1364,6 +1370,9 @@ export default function PremiumLockVaultLaunchConfig({
                       className={`${rawInput} font-mono text-[13px] disabled:cursor-not-allowed`}
                     />
                   </div>
+                  <span className="block text-xs leading-5 text-[#c7d3eb]">
+                    {t("launchConfig.fields.rootInviter.hint")}
+                  </span>
                 </label>
               </div>
             </div>

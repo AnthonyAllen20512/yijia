@@ -109,255 +109,347 @@ function SilverMark() {
   );
 }
 
-// Restrained obsidian silk-wave & orbital backdrop matching the Vault main canvas
+const LAUNCH_VERT_SHADER = `
+attribute vec2 a_pos;
+varying vec2 v_uv;
+void main() {
+  v_uv = a_pos * 0.5 + 0.5;
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}
+`;
+
+const LAUNCH_FRAG_SHADER = `
+precision highp float;
+varying vec2 v_uv;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_intensity;
+
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+
+mat2 rot(float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return mat2(c, -s, s, c);
+}
+
+float fbm(vec2 p) {
+  float v = 0.0;
+  float a = 0.52;
+  mat2 m = mat2(0.82, 0.57, -0.57, 0.82);
+  for (int i = 0; i < 4; i++) {
+    v += a * noise(p);
+    p = m * p * 2.04 + vec2(1.7, 9.2);
+    a *= 0.5;
+  }
+  return v;
+}
+
+vec3 aces(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (gl_FragCoord.xy - 0.5 * u_res) / min(u_res.x, u_res.y);
+  float t = u_time;
+
+  vec3 col = mix(vec3(0.014, 0.020, 0.055), vec3(0.028, 0.036, 0.095), smoothstep(0.0, 1.0, uv.y));
+  col += vec3(0.03, 0.018, 0.065) * smoothstep(1.2, 0.0, length(p - vec2(-0.55, 0.35)));
+  col += vec3(0.05, 0.032, 0.010) * smoothstep(1.1, 0.0, length(p - vec2(0.55, -0.35)));
+
+  vec2 q = p * vec2(0.95, 1.15);
+  float n1 = fbm(q * 1.45 + vec2(t * 0.14, -t * 0.09));
+  float n2 = fbm(q * 1.9 + vec2(n1 * 2.1 - t * 0.11, n1 * 1.6 + t * 0.08));
+  float n3 = fbm(q * 2.6 + vec2(n2 * 1.8 + t * 0.07, -n1 * 1.9));
+
+  vec3 nebulaCol = mix(vec3(0.04, 0.18, 0.48), vec3(0.32, 0.18, 0.68), smoothstep(0.25, 0.78, n2));
+  nebulaCol = mix(nebulaCol, vec3(0.85, 0.52, 0.16), smoothstep(0.58, 0.92, n3) * 0.65);
+  col += nebulaCol * pow(smoothstep(0.22, 0.88, n2), 1.55) * 0.5;
+
+  vec3 ribbonAcc = vec3(0.0);
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    float phase = fi * 1.18;
+    float yShift = (fi - 2.5) * 0.17;
+    float slope = mix(-0.34, 0.28, fi / 5.0);
+    float x = p.x;
+    float wave =
+      sin(x * (2.2 + fi * 0.35) + t * (0.58 + fi * 0.08) + phase + n1 * 2.2) * 0.16 +
+      cos(x * (3.7 - fi * 0.22) - t * (0.44 + fi * 0.06) + n2 * 1.9) * 0.08 +
+      sin(x * 1.15 - t * 0.28 + phase) * 0.11;
+    float d = abs(p.y - (yShift + x * slope + wave));
+
+    float core = exp(-d * 34.0) * (0.65 + 0.35 * sin(x * 4.5 - t * 1.6 + phase));
+    float halo = exp(-d * 6.8) * 0.42;
+
+    vec3 tint =
+      i < 2 ? mix(vec3(0.18, 0.72, 1.0), vec3(0.56, 0.42, 1.0), 0.5 + 0.5 * sin(x * 1.6 + t * 0.5 + fi)) :
+      i < 4 ? mix(vec3(0.28, 0.92, 0.78), vec3(0.42, 0.78, 1.0), 0.5 + 0.5 * cos(x * 1.9 - t * 0.6 + fi)) :
+              mix(vec3(1.0, 0.74, 0.30), vec3(0.96, 0.56, 0.92), 0.5 + 0.5 * sin(x * 1.4 + t * 0.4 + fi));
+
+    float pulse = 0.72 + 0.28 * sin(t * 1.15 + fi * 1.7 + x * 2.1);
+    ribbonAcc += tint * (halo * 0.58 + core * 1.35) * pulse;
+    ribbonAcc += vec3(0.95, 0.98, 1.0) * pow(core, 2.2) * 0.42;
+  }
+  col += ribbonAcc * 0.5;
+
+  vec2 rc1 = rot(0.32) * (p - vec2(0.46, 0.14));
+  rc1.y *= 2.15;
+  float rDist1 = abs(length(rc1) - 0.46);
+  float ang1 = atan(rc1.y, rc1.x);
+  float arcSpin1 = pow(0.5 + 0.5 * sin(ang1 * 2.0 - t * 1.25), 2.5);
+  float arcFlare1 = pow(0.5 + 0.5 * cos(ang1 - t * 0.85), 8.0);
+  float ringGlow1 = exp(-rDist1 * 26.0) * (0.42 + 0.85 * arcSpin1 + 0.9 * arcFlare1) + exp(-rDist1 * 6.5) * (0.22 + 0.28 * arcSpin1);
+  vec3 ringCol1 = mix(vec3(0.26, 0.80, 1.0), vec3(1.0, 0.80, 0.40), 0.5 + 0.5 * sin(ang1 + t * 0.5));
+  col += ringCol1 * ringGlow1 * 0.54;
+
+  vec2 rc2 = rot(-0.28) * (p - vec2(-0.48, -0.18));
+  rc2.y *= 2.35;
+  float rDist2 = abs(length(rc2) - 0.54);
+  float ang2 = atan(rc2.y, rc2.x);
+  float arcSpin2 = pow(0.5 + 0.5 * sin(ang2 * 2.0 + t * 0.95), 2.5);
+  float ringGlow2 = exp(-rDist2 * 24.0) * (0.35 + 0.78 * arcSpin2) + exp(-rDist2 * 6.0) * (0.18 + 0.24 * arcSpin2);
+  vec3 ringCol2 = mix(vec3(0.68, 0.46, 1.0), vec3(0.26, 0.90, 0.76), 0.5 + 0.5 * cos(ang2 - t * 0.45));
+  col += ringCol2 * ringGlow2 * 0.46;
+
+  float vig = smoothstep(1.55, 0.28, length(p * vec2(0.75, 0.92)));
+  col *= mix(0.68, 1.06, vig);
+  col = aces(col * u_intensity);
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+function createLaunchShaderProgram(gl: WebGLRenderingContext): WebGLProgram | null {
+  const compile = (type: number, src: string) => {
+    const shader = gl.createShader(type);
+    if (!shader) return null;
+    gl.shaderSource(shader, src);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      gl.deleteShader(shader);
+      return null;
+    }
+    return shader;
+  };
+  const vs = compile(gl.VERTEX_SHADER, LAUNCH_VERT_SHADER);
+  const fs = compile(gl.FRAGMENT_SHADER, LAUNCH_FRAG_SHADER);
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    return null;
+  }
+  const program = gl.createProgram();
+  if (!program) return null;
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    return null;
+  }
+  return program;
+}
+
+// GPU WebGL volumetric aurora + comet orbit & rising spark backdrop matching the Vault main canvas
 function SilverLaunchCanvas({ playing }: { playing: boolean }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const veilRef = useRef<HTMLCanvasElement>(null);
-  const bloomRef = useRef<HTMLCanvasElement>(null);
+  const glCanvasRef = useRef<HTMLCanvasElement>(null);
+  const fxCanvasRef = useRef<HTMLCanvasElement>(null);
   const elapsed = useRef(0);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const veil = veilRef.current;
-    const bloom = bloomRef.current;
-    if (!canvas || !veil || !bloom) return;
+    const glCanvas = glCanvasRef.current;
+    const fxCanvas = fxCanvasRef.current;
+    if (!glCanvas || !fxCanvas) return;
 
-    const ctx = canvas.getContext("2d", { alpha: false });
-    const ink = veil.getContext("2d");
-    const glow = bloom.getContext("2d");
-    if (!ctx || !ink || !glow) return;
+    const gl = glCanvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "high-performance" });
+    const fx = fxCanvas.getContext("2d");
+    if (!fx) return;
+
+    let program: WebGLProgram | null = null;
+    let quadBuf: WebGLBuffer | null = null;
+    let uRes: WebGLUniformLocation | null = null;
+    let uTime: WebGLUniformLocation | null = null;
+    let uIntensity: WebGLUniformLocation | null = null;
+
+    if (gl) {
+      program = createLaunchShaderProgram(gl);
+      if (program) {
+        quadBuf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+        const aPos = gl.getAttribLocation(program, "a_pos");
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+        uRes = gl.getUniformLocation(program, "u_res");
+        uTime = gl.getUniformLocation(program, "u_time");
+        uIntensity = gl.getUniformLocation(program, "u_intensity");
+      }
+    }
 
     const { sin, cos, pow, PI, abs, max, min } = Math;
     let W = 0;
     let H = 0;
+    let glW = 0;
+    let glH = 0;
     let visible = true;
     let disposed = false;
     let frame = 0;
     let last: number | undefined;
 
-    const motes = Array.from({ length: 34 }, (_, idx) => {
+    const sparks = Array.from({ length: 68 }, (_, idx) => {
       const s1 = abs(sin(idx * 127.1 + 311.7) * 43758.5453) % 1;
       const s2 = abs(sin(idx * 269.5 + 183.3) * 43758.5453) % 1;
       const s3 = abs(sin(idx * 419.2 + 97.1) * 43758.5453) % 1;
-      const tone = idx % 5 === 0 ? "255,214,145" : idx % 3 === 0 ? "134,212,255" : "212,202,255";
+      const tone = idx % 4 === 0 ? "255,212,126" : idx % 3 === 0 ? "118,224,255" : idx % 5 === 0 ? "132,248,208" : "216,196,255";
       return {
         x: s1,
         y: s2,
-        r: 0.65 + s3 * 1.5,
-        vx: (s3 - 0.5) * 0.006,
-        vy: -0.003 - s1 * 0.005,
+        r: 0.8 + s3 * 1.8,
+        vx: (s3 - 0.5) * 0.014,
+        vy: -0.01 - s1 * 0.02,
         phase: s2 * PI * 2,
-        speed: 0.7 + s3 * 1.2,
+        speed: 1.2 + s3 * 2.1,
+        flare: idx % 8 === 0,
         tone,
       };
     });
 
-    const aura = (x: number, y: number, rx: number, ry: number, rgb: string, alpha: number) => {
-      ctx.save();
-      ctx.translate(W * x, H * y);
-      ctx.scale(rx * W, ry * H);
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-      g.addColorStop(0, `rgba(${rgb},${alpha})`);
-      g.addColorStop(0.55, `rgba(${rgb},${alpha * 0.34})`);
-      g.addColorStop(1, `rgba(${rgb},0)`);
-      ctx.fillStyle = g;
-      ctx.fillRect(-1, -1, 2, 2);
-      ctx.restore();
-    };
+    const drawFallbackBackdrop = (time: number) => {
+      const bg = fx.createLinearGradient(0, 0, W, H);
+      bg.addColorStop(0, "#050918");
+      bg.addColorStop(0.5, "#0a112b");
+      bg.addColorStop(1, "#080719");
+      fx.fillStyle = bg;
+      fx.fillRect(0, 0, W, H);
 
-    const drawWaveSheet = (
-      time: number,
-      opts: {
-        lines: number;
-        steps: number;
-        baseY: number;
-        spreadY: number;
-        tilt: number;
-        amp: number;
-        freq: number;
-        speed: number;
-        phaseOffset: number;
-        palette: [string, string, string];
-        opacity: number;
-      },
-    ) => {
-      const { lines, steps, baseY, spreadY, tilt, amp, freq, speed, phaseOffset, palette, opacity } = opts;
-      const t = time * speed + phaseOffset;
-      const lineBaseW = max(0.7, H / 1220);
-
-      for (let j = 0; j < lines; j++) {
-        const v = j / (lines - 1);
-        const depth = 0.62 + 0.56 * v;
-        const edgeFade = sin(v * PI) ** 0.55;
-        const crestPulse = 0.5 + 0.5 * sin(v * 5.0 - t * 1.1);
-        const shimmer = pow(0.5 + 0.5 * cos(v * 9.0 + t * 1.5), 6);
-        const alpha = opacity * edgeFade * (0.28 + 0.5 * v + 0.38 * shimmer) * (0.72 + 0.28 * crestPulse);
-
-        const grad = ink.createLinearGradient(0, 0, W, 0);
-        grad.addColorStop(0, `rgba(${palette[0]},${(alpha * 0.14).toFixed(4)})`);
-        grad.addColorStop(0.24, `rgba(${palette[0]},${(alpha * 0.82).toFixed(4)})`);
-        grad.addColorStop(0.56, `rgba(${palette[1]},${min(1, alpha * 1.08).toFixed(4)})`);
-        grad.addColorStop(0.84, `rgba(${palette[2]},${(alpha * 0.88).toFixed(4)})`);
-        grad.addColorStop(1, `rgba(${palette[2]},${(alpha * 0.12).toFixed(4)})`);
-
-        ink.strokeStyle = grad;
-        ink.lineWidth = lineBaseW * (0.55 + 0.78 * v + shimmer * 0.45);
-        ink.beginPath();
-
-        for (let i = 0; i <= steps; i++) {
-          const u = i / steps;
-          const xNorm = -0.06 + 1.12 * u;
-          const w1 = sin(u * freq * PI + t * 0.82 + v * 2.45) * amp;
-          const w2 = cos(u * (freq * 1.6) * PI - t * 0.58 + v * 3.6) * (amp * 0.42);
-          const w3 = sin(u * 2.0 * PI + t * 0.32 - v * 1.6) * (amp * 0.48);
-          const arch = -sin(u * PI) * (0.04 + 0.025 * v);
-          const yNorm =
-            baseY +
-            (v - 0.5) * spreadY * depth +
-            (u - 0.5) * tilt +
-            (w1 + w2 + w3) * (0.52 + 0.62 * v) +
-            arch;
-          const px = xNorm * W;
-          const py = yNorm * H;
-          if (i === 0) ink.moveTo(px, py);
-          else ink.lineTo(px, py);
-        }
-        ink.stroke();
+      const glows: [number, number, number, string, number][] = [
+        [0.2 + sin(time * 0.3) * 0.07, 0.25, 0.52, "56,189,248", 0.3],
+        [0.78 - cos(time * 0.25) * 0.07, 0.28, 0.5, "139,92,246", 0.28],
+        [0.68 + sin(time * 0.22) * 0.06, 0.78, 0.5, "251,191,36", 0.24],
+      ];
+      for (const [gx, gy, gr, rgb, a] of glows) {
+        const g = fx.createRadialGradient(W * gx, H * gy, 0, W * gx, H * gy, max(W, H) * gr);
+        g.addColorStop(0, `rgba(${rgb},${a})`);
+        g.addColorStop(1, `rgba(${rgb},0)`);
+        fx.fillStyle = g;
+        fx.fillRect(0, 0, W, H);
       }
     };
 
-    const drawOrbitalArc = (
+    const drawCometOrbit = (
       time: number,
       cx: number,
       cy: number,
       rx: number,
       ry: number,
-      rot: number,
-      rgb: string,
-      pulseRgb: string,
+      rotAngle: number,
+      baseRgb: string,
+      headRgb: string,
       speed: number,
       phase: number,
     ) => {
-      ink.save();
-      ink.translate(W * cx, H * cy);
-      ink.rotate(rot);
-      const R = Math.min(W, H);
-      const ax = rx * R;
-      const ay = ry * R;
+      fx.save();
+      fx.translate(W * cx, H * cy);
+      fx.rotate(rotAngle);
+      const scale = min(W, H);
+      const ax = rx * scale;
+      const ay = ry * scale;
 
-      ink.strokeStyle = `rgba(${rgb},0.09)`;
-      ink.lineWidth = max(0.75, H / 1250);
-      ink.beginPath();
-      ink.ellipse(0, 0, ax, ay, 0, 0, PI * 2);
-      ink.stroke();
+      fx.strokeStyle = `rgba(${baseRgb},0.18)`;
+      fx.lineWidth = max(0.9, H / 980);
+      fx.beginPath();
+      fx.ellipse(0, 0, ax, ay, 0, 0, PI * 2);
+      fx.stroke();
 
       const head = (time * speed + phase) % (PI * 2);
-      const tailLen = 0.88;
-      const segs = 24;
+      const tailLen = 1.35;
+      const segs = 30;
       for (let s = 0; s < segs; s++) {
         const f0 = s / segs;
         const f1 = (s + 1) / segs;
         const a0 = head - tailLen * (1 - f0);
         const a1 = head - tailLen * (1 - f1);
-        const power = pow(f1, 2.4);
-        ink.strokeStyle = `rgba(${pulseRgb},${(0.48 * power).toFixed(4)})`;
-        ink.lineWidth = max(0.9, H / 960) * (0.4 + 1.3 * power);
-        ink.beginPath();
-        ink.moveTo(cos(a0) * ax, sin(a0) * ay);
-        ink.lineTo(cos(a1) * ax, sin(a1) * ay);
-        ink.stroke();
+        const power = pow(f1, 2.2);
+        fx.strokeStyle = `rgba(${headRgb},${(0.76 * power).toFixed(3)})`;
+        fx.lineWidth = max(1, H / 780) * (0.45 + 2.0 * power);
+        fx.beginPath();
+        fx.moveTo(cos(a0) * ax, sin(a0) * ay);
+        fx.lineTo(cos(a1) * ax, sin(a1) * ay);
+        fx.stroke();
       }
-      ink.restore();
+      fx.restore();
     };
 
     const draw = (time: number) => {
-      const driftX = sin(time * 0.2) * 0.035;
-      const driftY = cos(time * 0.16) * 0.025;
-
-      ctx.globalCompositeOperation = "source-over";
-      const bg = ctx.createLinearGradient(0, 0, W, H);
-      bg.addColorStop(0, "#04060f");
-      bg.addColorStop(0.5, "#070a17");
-      bg.addColorStop(1, "#050712");
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, W, H);
-
-      aura(0.14 + driftX, 0.14 + driftY, 0.54, 0.46, "34,68,142", 0.28);
-      aura(0.84 - driftX, 0.22 - driftY, 0.48, 0.44, "46,98,146", 0.2);
-      aura(0.76 + driftY, 0.86 - driftX, 0.52, 0.44, "138,94,42", 0.18);
-      aura(0.18 - driftY, 0.86 + driftX, 0.46, 0.42, "68,46,128", 0.2);
-
-      ink.clearRect(0, 0, W, H);
-      ink.globalCompositeOperation = "lighter";
-
-      drawWaveSheet(time, {
-        lines: 20,
-        steps: 80,
-        baseY: 0.22,
-        spreadY: 0.28,
-        tilt: -0.12,
-        amp: 0.044,
-        freq: 2.3,
-        speed: 0.36,
-        phaseOffset: 0.6,
-        palette: ["82,138,255", "134,212,255", "196,170,255"],
-        opacity: 0.2,
-      });
-
-      drawWaveSheet(time, {
-        lines: 26,
-        steps: 88,
-        baseY: 0.8,
-        spreadY: 0.3,
-        tilt: 0.14,
-        amp: 0.054,
-        freq: 2.0,
-        speed: 0.32,
-        phaseOffset: 2.8,
-        palette: ["112,231,186", "168,218,255", "255,209,139"],
-        opacity: 0.26,
-      });
-
-      drawOrbitalArc(time, 0.82, 0.24, 0.5, 0.22, -0.3, "150,196,255", "180,232,255", 0.2, 0.4);
-      drawOrbitalArc(time, 0.2, 0.8, 0.54, 0.24, 0.26, "255,214,150", "255,226,174", -0.16, 2.7);
-
-      for (const m of motes) {
-        const mx = ((m.x + time * m.vx) % 1 + 1) % 1;
-        const my = ((m.y + time * m.vy) % 1 + 1) % 1;
-        const tw = 0.3 + 0.7 * pow(0.5 + 0.5 * sin(time * m.speed + m.phase), 2);
-        const rad = m.r * max(0.8, H / 980);
-        const px = mx * W;
-        const py = my * H;
-        const g = ink.createRadialGradient(px, py, 0, px, py, rad * 3);
-        g.addColorStop(0, `rgba(${m.tone},${(0.6 * tw).toFixed(3)})`);
-        g.addColorStop(0.4, `rgba(${m.tone},${(0.2 * tw).toFixed(3)})`);
-        g.addColorStop(1, `rgba(${m.tone},0)`);
-        ink.fillStyle = g;
-        ink.beginPath();
-        ink.arc(px, py, rad * 3, 0, PI * 2);
-        ink.fill();
+      if (gl && program) {
+        gl.viewport(0, 0, glW, glH);
+        gl.useProgram(program);
+        gl.uniform2f(uRes, glW, glH);
+        gl.uniform1f(uTime, time);
+        gl.uniform1f(uIntensity, 0.96);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        fx.clearRect(0, 0, W, H);
+      } else {
+        drawFallbackBackdrop(time);
       }
 
-      ctx.globalCompositeOperation = "lighter";
-      glow.clearRect(0, 0, bloom.width, bloom.height);
-      glow.drawImage(veil, 0, 0, bloom.width, bloom.height);
-      glow.filter = `blur(${max(1.1, H * 0.005)}px)`;
-      glow.globalCompositeOperation = "copy";
-      glow.drawImage(bloom, 0, 0);
-      glow.globalCompositeOperation = "source-over";
-      glow.filter = "none";
+      fx.save();
+      fx.globalCompositeOperation = "lighter";
+      drawCometOrbit(time, 0.78, 0.24, 0.44, 0.19, -0.32, "120,208,255", "184,238,255", 0.5, 0.3);
+      drawCometOrbit(time, 0.22, 0.76, 0.5, 0.21, 0.28, "255,204,116", "255,228,162", -0.42, 2.9);
 
-      ctx.globalAlpha = 0.44;
-      ctx.drawImage(bloom, 0, 0, W, H);
-      ctx.globalAlpha = 0.76;
-      ctx.drawImage(veil, 0, 0);
-      ctx.globalAlpha = 1;
+      for (const s of sparks) {
+        const sx = ((s.x + time * s.vx + sin(time * 0.55 + s.phase) * 0.012) % 1 + 1) % 1;
+        const sy = ((s.y + time * s.vy) % 1 + 1) % 1;
+        const tw = 0.28 + 0.72 * pow(0.5 + 0.5 * sin(time * s.speed + s.phase), 2);
+        const rad = s.r * max(0.85, H / 940);
+        const px = sx * W;
+        const py = sy * H;
+
+        const g = fx.createRadialGradient(px, py, 0, px, py, rad * 3.8);
+        g.addColorStop(0, `rgba(255,255,255,${(0.82 * tw).toFixed(3)})`);
+        g.addColorStop(0.28, `rgba(${s.tone},${(0.52 * tw).toFixed(3)})`);
+        g.addColorStop(1, `rgba(${s.tone},0)`);
+        fx.fillStyle = g;
+        fx.beginPath();
+        fx.arc(px, py, rad * 3.8, 0, PI * 2);
+        fx.fill();
+
+        if (s.flare && tw > 0.6) {
+          const arm = rad * 6.5 * tw;
+          fx.strokeStyle = `rgba(${s.tone},${(0.52 * tw).toFixed(3)})`;
+          fx.lineWidth = max(0.75, rad * 0.38);
+          fx.beginPath();
+          fx.moveTo(px - arm, py);
+          fx.lineTo(px + arm, py);
+          fx.moveTo(px, py - arm);
+          fx.lineTo(px, py + arm);
+          fx.stroke();
+        }
+      }
+      fx.restore();
     };
 
     const tick = (now: number) => {
       if (disposed || !playing || !visible || !W || !H) return;
-      if (last === undefined || now - last >= 33) {
-        if (last !== undefined) elapsed.current += min(0.1, (now - last) / 1000);
+      if (last === undefined || now - last >= 30) {
+        if (last !== undefined) elapsed.current += min(0.08, (now - last) / 1000);
         last = now;
         draw(elapsed.current);
       }
@@ -373,23 +465,23 @@ function SilverLaunchCanvas({ playing }: { playing: boolean }) {
 
     const fit = () => {
       if (disposed) return;
-      const width = canvas.clientWidth;
-      const height = canvas.clientHeight;
-      const dpr = min(
-        typeof devicePixelRatio === "number" ? devicePixelRatio || 1 : 1,
-        2,
-        Math.sqrt(3.6e6 / max(1, width * height)),
-      );
+      const width = fxCanvas.clientWidth;
+      const height = fxCanvas.clientHeight;
+      const dpr = min(typeof devicePixelRatio === "number" ? devicePixelRatio || 1 : 1, 2);
       const w = Math.round(width * dpr);
       const h = Math.round(height * dpr);
-      if (W === w && H === h) return;
+      const gw = max(1, Math.round(width * min(dpr, 1.3) * 0.72));
+      const gh = max(1, Math.round(height * min(dpr, 1.3) * 0.72));
+      if (W === w && H === h && glW === gw && glH === gh) return;
       W = w;
       H = h;
+      glW = gw;
+      glH = gh;
       if (W && H) {
-        canvas.width = veil.width = W;
-        canvas.height = veil.height = H;
-        bloom.width = Math.ceil(W / 4);
-        bloom.height = Math.ceil(H / 4);
+        fxCanvas.width = W;
+        fxCanvas.height = H;
+        glCanvas.width = glW;
+        glCanvas.height = glH;
         draw(elapsed.current);
       }
       sync();
@@ -403,21 +495,24 @@ function SilverLaunchCanvas({ playing }: { playing: boolean }) {
       sync();
     });
     fit();
-    sizing?.observe(canvas);
-    visibility?.observe(canvas);
+    sizing?.observe(fxCanvas);
+    visibility?.observe(fxCanvas);
     return () => {
       disposed = true;
       if (frame) cancelAnimationFrame(frame);
       sizing?.disconnect();
       visibility?.disconnect();
+      if (gl) {
+        if (quadBuf) gl.deleteBuffer(quadBuf);
+        if (program) gl.deleteProgram(program);
+      }
     };
   }, [playing]);
 
   return (
     <>
-      <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 h-full w-full" />
-      <canvas ref={veilRef} aria-hidden="true" className="pointer-events-none hidden" />
-      <canvas ref={bloomRef} aria-hidden="true" className="pointer-events-none hidden" />
+      <canvas ref={glCanvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 h-full w-full" />
+      <canvas ref={fxCanvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 h-full w-full" />
     </>
   );
 }

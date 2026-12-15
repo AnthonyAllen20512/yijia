@@ -2927,44 +2927,72 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     { tone: vaultInk.referral, label: t("vault.referralPaid"), value: stats ? tokenCompact(stats.totals.referralPaid) : "—", full: stats ? tokenText(stats.totals.referralPaid) : "—", unit: tokenSymbol },
     { tone: vaultInk.buyback, label: t("vault.bought"), value: bought === null ? "—" : tokenCompact(bought), full: bought === null ? "—" : tokenText(bought), unit: tokenSymbol },
   ];
+  const buybackInterval = Math.max(1, active.config.buyIntervalSeconds || 60);
+  const chainNowSec = nowSec + active.readerTimeOffset;
+  const buybackScheduled = usingPreviewData || active.nextBuybackAt > 0;
+  const buybackRemainingSec = usingPreviewData
+    ? buybackInterval - (nowSec % buybackInterval)
+    : active.nextBuybackAt > 0
+      ? Math.max(0, active.nextBuybackAt - chainNowSec)
+      : 0;
+  const buybackProgressPct = !buybackScheduled
+    ? 0
+    : buybackRemainingSec === 0
+      ? 100
+      : Math.max(4, Math.min(100, ((buybackInterval - Math.min(buybackInterval, buybackRemainingSec)) / buybackInterval) * 100));
+  const buybackCountdownLabel = !buybackScheduled
+    ? t("vault.unscheduled")
+    : buybackRemainingSec > 0
+      ? formatCountdown(buybackRemainingSec)
+      : t("vault.due");
+
   // Three quote budgets and one project-token inventory. Referral quote is pending conversion.
-  const poolItems = stats ? [
+  const poolItems: Array<{
+    key: string;
+    tone: string;
+    label: string;
+    bps: number;
+    display: string;
+    fullDisplay: string;
+    unit: string;
+    rows: Array<[string, string, string, string]>;
+  }> = stats ? [
     {
       key: "floor", tone: vaultInk.floor, label: t("pools.floor"), bps: active.config.floorFundBps, display: quoteCompact(active.floorBudget), fullDisplay: quoteText(active.floorBudget), unit: active.quoteSymbol,
       rows: [
-        [t("vault.floorIn"), quoteText(stats.revenue.floorAllocated + stats.revenue.injectedFloor), active.quoteSymbol],
-        [t("vault.redeemed"), tokenText(stats.totals.redeemedToken), tokenSymbol],
-        [t("vault.redeemedQuote"), quoteText(stats.totals.redeemedQuote), active.quoteSymbol],
-        [t("vault.sellRate"), `${premiumPct}%`, ""],
+        [t("vault.floorIn"), quoteCompact(stats.revenue.floorAllocated + stats.revenue.injectedFloor), active.quoteSymbol, quoteText(stats.revenue.floorAllocated + stats.revenue.injectedFloor)],
+        [t("vault.redeemed"), tokenCompact(stats.totals.redeemedToken), tokenSymbol, tokenText(stats.totals.redeemedToken)],
+        [t("vault.redeemedQuote"), quoteCompact(stats.totals.redeemedQuote), active.quoteSymbol, quoteText(stats.totals.redeemedQuote)],
+        [t("vault.sellRate"), `${premiumPct}%`, "", `${premiumPct}%`],
       ],
     },
     {
       key: "dividend", tone: vaultInk.dividend, label: t("pools.dividend"), bps: active.config.dividendFundBps, display: quoteCompact(active.dividendBudget), fullDisplay: quoteText(active.dividendBudget), unit: active.quoteSymbol,
       rows: [
-        [t("vault.tickets"), prettyCount(stats.totalTickets), ""],
-        [t("vault.returned"), tokenText(stats.totals.principalClaimed), tokenSymbol],
-        [t("vault.outstanding"), tokenText(stats.totals.locked - stats.totals.principalClaimed), tokenSymbol],
-        [t("vault.allocated"), quoteText(stats.revenue.dividendAllocated + stats.revenue.injectedDividend), active.quoteSymbol],
-        [t("vault.weight"), formatAmount(active.globalWeight, tokenDecimals + 4, 4), tokenSymbol],
+        [t("vault.tickets"), prettyCount(stats.totalTickets), "", prettyCount(stats.totalTickets)],
+        [t("vault.returned"), tokenCompact(stats.totals.principalClaimed), tokenSymbol, tokenText(stats.totals.principalClaimed)],
+        [t("vault.outstanding"), tokenCompact(stats.totals.locked - stats.totals.principalClaimed), tokenSymbol, tokenText(stats.totals.locked - stats.totals.principalClaimed)],
+        [t("vault.allocated"), quoteCompact(stats.revenue.dividendAllocated + stats.revenue.injectedDividend), active.quoteSymbol, quoteText(stats.revenue.dividendAllocated + stats.revenue.injectedDividend)],
+        [t("vault.weight"), formatCompactAmount(active.globalWeight, tokenDecimals + 4, 4), tokenSymbol, formatAmount(active.globalWeight, tokenDecimals + 4, 4)],
       ],
     },
     {
       key: "buyback", tone: vaultInk.buyback, label: t("vault.buyback"), bps: active.config.buybackFundBps, display: quoteCompact(active.buybackBudget), fullDisplay: quoteText(active.buybackBudget), unit: active.quoteSymbol,
       rows: [
-        [t("vault.executions"),prettyCount(stats.revenue.buybackExecutions),""],
-        [t("pools.buybackInterval"),t("labels.seconds", undefined, {sec: active.config.buyIntervalSeconds}),""],
-        [t("vault.trigger"),formatAmount(active.triggerBnbReserve, 18, 8),"BNB"],
-        [t("vault.buybackSpent"), quoteText(stats.revenue.buybackSpent), active.quoteSymbol],
-        [t("vault.burned"), tokenText(stats.revenue.buybackBurned), tokenSymbol],
-        [t("vault.distributed"), tokenText(stats.revenue.buybackDistributed), tokenSymbol],
+        [t("vault.executions"), prettyCount(stats.revenue.buybackExecutions), "", prettyCount(stats.revenue.buybackExecutions)],
+        [t("pools.buybackInterval"), t("labels.seconds", undefined, {sec: active.config.buyIntervalSeconds}), "", t("labels.seconds", undefined, {sec: active.config.buyIntervalSeconds})],
+        [t("vault.trigger"), formatAmount(active.triggerBnbReserve, 18, 6), "BNB", formatAmount(active.triggerBnbReserve, 18, 8)],
+        [t("vault.buybackSpent"), quoteCompact(stats.revenue.buybackSpent), active.quoteSymbol, quoteText(stats.revenue.buybackSpent)],
+        [t("vault.burned"), tokenCompact(stats.revenue.buybackBurned), tokenSymbol, tokenText(stats.revenue.buybackBurned)],
+        [t("vault.distributed"), tokenCompact(stats.revenue.buybackDistributed), tokenSymbol, tokenText(stats.revenue.buybackDistributed)],
       ],
     },
     {
       key: "referral", tone: vaultInk.referral, label: t("pools.referral"), bps: active.config.referralFundBps, display: tokenCompact(active.referralPool), fullDisplay: tokenText(active.referralPool), unit: tokenSymbol,
       rows: [
-        [t("vault.bindings"), prettyCount(stats.totalBindings), ""],
-        [t("vault.referralSpent"), quoteText(stats.revenue.referralAllocated), active.quoteSymbol],
-        [t("vault.referralBought"), tokenText(stats.revenue.referralTokensBought), tokenSymbol],
+        [t("vault.bindings"), prettyCount(stats.totalBindings), "", prettyCount(stats.totalBindings)],
+        [t("vault.referralSpent"), quoteCompact(stats.revenue.referralAllocated), active.quoteSymbol, quoteText(stats.revenue.referralAllocated)],
+        [t("vault.referralBought"), tokenCompact(stats.revenue.referralTokensBought), tokenSymbol, tokenText(stats.revenue.referralTokensBought)],
       ],
     },
   ] : [];
@@ -3292,22 +3320,81 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 </button>
               ))}
             </div>
-            {poolItems.map((pool,idx) => poolFocus === idx ? (
-              <section key={pool.key} aria-label={pool.label} className={`${glassCard} mt-3 bg-[#090c19]/65 p-3 sm:p-4`}>
-                <div className="mb-3 flex items-center justify-between gap-2 text-sm font-semibold text-white">
-                  <h4 className={pool.tone}>{pool.label} · {t("panel.ledger")}</h4>
-                  <button type="button" aria-label={t("actions.close")} onClick={()=>setPoolFocus(-1)} className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/10"><X className="h-4 w-4" aria-hidden="true" /></button>
+            {buybackEnabled ? (
+              <div className={`${glassCard} mt-3 flex flex-col gap-2 bg-[#090c1b]/55 px-3 py-2.5 sm:flex-row sm:items-center sm:gap-4 sm:px-4`}>
+                <div className="flex shrink-0 items-center gap-2 text-xs font-medium text-[#e6ecff]">
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 shrink-0 rounded-full ${buybackScheduled ? "bg-[#9eb8ff] shadow-[0_0_10px_#8eaaff]" : "bg-[#7f8ba8]"}`}
+                  />
+                  <span className="whitespace-nowrap">{t("panel.countdown")}</span>
+                  <span className="rounded-md border border-[#b6c7ff]/25 bg-[#b6c7ff]/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-[#c8d6ff]">
+                    {t("labels.seconds", undefined, { sec: active.config.buyIntervalSeconds })}
+                  </span>
                 </div>
-                <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:flex lg:flex-wrap lg:gap-x-8">
-                  {pool.rows.map(([label,amount,unit]) => (
-                    <div key={label} className="min-w-0">
-                      <dt className="text-xs text-[#abb6ce]">{label}</dt>
-                      <dd className="mt-1 text-[13px] font-semibold tabular-nums text-white sm:text-sm">{amount} <span className={vaultInk.unit}>{unit}</span></dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-            ) : null)}
+                <div
+                  role="progressbar"
+                  aria-label={t("panel.countdown")}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(buybackProgressPct)}
+                  className="relative h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-white/[0.12] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)]"
+                >
+                  <div
+                    className="h-full rounded-full bg-[linear-gradient(90deg,#62a6ff,#9cb6ff_55%,#dbe5ff)] shadow-[0_0_12px_rgba(156,182,255,0.7)] transition-[width] duration-700 ease-linear"
+                    style={{ width: `${buybackProgressPct}%` }}
+                  />
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs tabular-nums sm:justify-end">
+                  <strong className={`whitespace-nowrap font-semibold ${buybackScheduled ? vaultInk.buyback : vaultInk.label}`}>
+                    {buybackCountdownLabel}
+                  </strong>
+                  {stats.previewBuySpend > 0n ? (
+                    <span
+                      title={`${quoteText(stats.previewBuySpend)} ${active.quoteSymbol}`}
+                      className="whitespace-nowrap text-[#b3bfd9]"
+                    >
+                      {t("vault.nextSpend")}{" "}
+                      <strong className="font-semibold text-white">≈ {quoteCompact(stats.previewBuySpend)}</strong>{" "}
+                      <span>{active.quoteSymbol}</span>
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+            {poolItems.map((pool,idx) => {
+              if (poolFocus !== idx) return null;
+              const ledgerCols =
+                pool.rows.length <= 3
+                  ? "grid-cols-1 sm:grid-cols-3"
+                  : pool.rows.length === 4
+                    ? "grid-cols-2 lg:grid-cols-4"
+                    : pool.rows.length === 5
+                      ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
+                      : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6";
+              return (
+                <section key={pool.key} aria-label={pool.label} className={`${glassCard} mt-3 bg-[#090c19]/65 p-3 sm:p-4`}>
+                  <div className="mb-3 flex items-center justify-between gap-2 text-sm font-semibold text-white">
+                    <h4 className={pool.tone}>{pool.label} · {t("panel.ledger")}</h4>
+                    <button type="button" aria-label={t("actions.close")} onClick={()=>setPoolFocus(-1)} className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/10"><X className="h-4 w-4" aria-hidden="true" /></button>
+                  </div>
+                  <dl className={`grid gap-2.5 sm:gap-3 ${ledgerCols}`}>
+                    {pool.rows.map(([label,amount,unit,fullAmount]) => (
+                      <div key={label} className="min-w-0 rounded-lg border border-white/[0.10] bg-[#060916]/65 px-3 py-2.5">
+                        <dt className="truncate text-xs font-medium text-[#abb6ce]">{label}</dt>
+                        <dd
+                          title={unit ? `${fullAmount} ${unit}` : fullAmount}
+                          className="mt-1.5 flex min-w-0 flex-nowrap items-baseline gap-x-1 text-sm font-semibold leading-tight tabular-nums text-white sm:text-[15px]"
+                        >
+                          <span className="min-w-0 truncate whitespace-nowrap">{amount}</span>
+                          {unit ? <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[#b3bfd9]">{unit}</span> : null}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              );
+            })}
           </div>
         ) : null}
       </section>

@@ -396,7 +396,7 @@ function SilverCanvas({ playing }: { playing: boolean }) {
     const fbCanvas = fallbackCanvasRef.current;
     if (!glCanvas || !fbCanvas) return;
 
-    const gl = glCanvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "high-performance" });
+    const gl = glCanvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: true });
     let program: WebGLProgram | null = null;
     let quadBuf: WebGLBuffer | null = null;
     let uRes: WebGLUniformLocation | null = null;
@@ -434,15 +434,6 @@ function SilverCanvas({ playing }: { playing: boolean }) {
     let disposed = false;
     let frame = 0;
     let last: number | undefined;
-    const mouseTarget = { x: 0, y: 0 };
-    const mouseSmooth = { x: 0, y: 0 };
-
-    const onPointerMove = (e: PointerEvent) => {
-      if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
-      mouseTarget.x = (e.clientX / window.innerWidth) * 2 - 1;
-      mouseTarget.y = -((e.clientY / window.innerHeight) * 2 - 1);
-    };
-    window.addEventListener("pointermove", onPointerMove, { passive: true });
 
     const drawFallback = (time: number) => {
       if (!fbCtx) return;
@@ -468,15 +459,12 @@ function SilverCanvas({ playing }: { playing: boolean }) {
     };
 
     const draw = (time: number) => {
-      mouseSmooth.x += (mouseTarget.x - mouseSmooth.x) * 0.04;
-      mouseSmooth.y += (mouseTarget.y - mouseSmooth.y) * 0.04;
-
       if (gl && program) {
         gl.viewport(0, 0, W, H);
         gl.useProgram(program);
         gl.uniform2f(uRes, W, H);
         gl.uniform1f(uTime, time);
-        gl.uniform2f(uMouse, mouseSmooth.x, mouseSmooth.y);
+        gl.uniform2f(uMouse, sin(time * 0.22) * 0.35, cos(time * 0.17) * 0.28);
         gl.uniform1f(uIntensity, 1.05);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       } else {
@@ -532,7 +520,6 @@ function SilverCanvas({ playing }: { playing: boolean }) {
     return () => {
       disposed = true;
       if (frame) cancelAnimationFrame(frame);
-      window.removeEventListener("pointermove", onPointerMove);
       sizing?.disconnect();
       visibility?.disconnect();
       if (gl) {

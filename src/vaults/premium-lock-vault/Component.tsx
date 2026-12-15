@@ -19,7 +19,7 @@ import { AddressLink, Alert, StatusBadge } from "@/src/ui";
 import { oracleErrorAbi, premiumReaderAbi, premiumVaultAbi } from "./VaultABI";
 
 // Fixed external Reader contract declared in manifest.match.bindings (BSC Testnet 97; add BSC Mainnet 56 after v6 mainnet deploy).
-const BSC_TESTNET_READER = "0x236D87f192418D4Eb9BAA50CEE339a74D5a2E586";
+const BSC_TESTNET_READER = "0x14d721c50Ac639E37be3d19408214296237CFf57";
 
 function resolvePremiumReader(context: FlapVaultSdk["context"]) {
   const { chainId, factoryAddress, manifest } = context;
@@ -212,138 +212,104 @@ function SilverMark() {
 }
 
 const VAULT_VERT_SHADER = `
-attribute vec2 a_pos;
-varying vec2 v_uv;
+precision highp float;
+attribute vec2 a_grid;
+attribute vec2 a_rand;
+uniform float u_time;
+uniform float u_aspect;
+uniform float u_dpr;
+uniform vec2 u_mouse;
+uniform float u_intensity;
+varying vec3 v_color;
+varying float v_alpha;
+
 void main() {
-  v_uv = a_pos * 0.5 + 0.5;
-  gl_Position = vec4(a_pos, 0.0, 1.0);
+  float t = u_time;
+  float kind = a_rand.y;
+  float seed = a_rand.x;
+
+  vec3 pos;
+  float crest = 0.0;
+  float sizeBase = 2.6;
+
+  if (kind < 0.78) {
+    // Dual-tier 3D perspective particle wave ocean (lower main sea + upper mirrored horizon drift)
+    bool upper = kind > 0.52;
+    float gx = a_grid.x; // -1..1
+    float gz = a_grid.y; // 0..1 (near -> far)
+    float x = gx * 2.85 + sin(t * 0.14 + seed * 6.2831) * 0.06;
+    float z = 0.72 + gz * 3.85;
+
+    float flow = t * (upper ? 0.42 : 0.58);
+    float w1 = sin(x * 1.45 + z * 1.15 - flow) * 0.24;
+    float w2 = cos(x * 2.35 - z * 1.65 + flow * 0.78) * 0.13;
+    float w3 = sin((x + z) * 0.9 + flow * 0.45) * 0.16;
+    float waveH = w1 + w2 + w3;
+
+    float baseY = upper ? (0.76 + gz * 0.34) : (-0.72 - gz * 0.22);
+    float y = baseY + waveH * (upper ? 0.72 : 1.0) + (upper ? 0.12 : -0.06) * x;
+
+    pos = vec3(x, y, z);
+    crest = smoothstep(0.08, 0.46, waveH);
+    sizeBase = mix(3.4, 1.5, gz) * (0.85 + 0.55 * crest);
+  } else {
+    // Volumetric deep-space floating stardust particles
+    float x = a_grid.x * 2.95 + sin(t * 0.18 + seed * 6.2831) * 0.18;
+    float y = mod(a_grid.y * 2.6 + t * (0.045 + seed * 0.06) + 1.3, 2.6) - 1.3;
+    float z = 0.85 + fract(seed * 7.31) * 3.6;
+    pos = vec3(x, y, z);
+    crest = smoothstep(0.55, 0.98, sin(t * (1.2 + seed * 2.2) + seed * 19.0) * 0.5 + 0.5);
+    sizeBase = mix(3.2, 1.4, (z - 0.85) / 3.6) * (0.75 + 0.65 * crest);
+  }
+
+  // Subtle 3D camera parallax tilt from mouse & gentle breathing sway
+  float yaw = u_mouse.x * 0.14 + sin(t * 0.16) * 0.04;
+  float pitch = u_mouse.y * 0.08 + cos(t * 0.13) * 0.025;
+  float cy = cos(yaw), sy = sin(yaw);
+  float cp = cos(pitch), sp = sin(pitch);
+
+  vec3 p1 = vec3(pos.x * cy - (pos.z - 2.2) * sy, pos.y, pos.x * sy + (pos.z - 2.2) * cy + 2.2);
+  vec3 p2 = vec3(p1.x, p1.y * cp - (p1.z - 2.2) * sp, p1.y * sp + (p1.z - 2.2) * cp + 2.2);
+
+  float depth = max(0.35, p2.z);
+  float persp = 1.55 / depth;
+  vec2 ndc = vec2((p2.x * persp) / max(0.6, u_aspect), p2.y * persp);
+
+  gl_Position = vec4(ndc, 0.0, 1.0);
+  gl_PointSize = clamp(sizeBase * persp * u_dpr * 2.05, 1.4, 22.0);
+
+  // Refined luxury monochrome ice-silver/sapphire palette with subtle champagne-gold wave crests
+  vec3 deepBlue = vec3(0.26, 0.52, 0.96);
+  vec3 iceSilver = vec3(0.76, 0.88, 1.0);
+  vec3 warmGold = vec3(1.0, 0.82, 0.52);
+
+  vec3 col = mix(deepBlue, iceSilver, smoothstep(0.0, 0.72, crest + seed * 0.25));
+  float isGold = step(0.84, fract(seed * 13.7)) * smoothstep(0.35, 0.95, crest);
+  col = mix(col, warmGold, isGold * 0.88);
+
+  float depthFade = smoothstep(4.9, 1.05, depth) * smoothstep(0.4, 0.95, depth);
+  float edgeFade = smoothstep(1.38, 0.42, abs(ndc.x)) * smoothstep(1.32, 0.45, abs(ndc.y));
+  float twinkle = 0.72 + 0.28 * sin(t * (1.8 + seed * 2.5) + seed * 31.4);
+
+  v_color = col;
+  v_alpha = clamp(depthFade * edgeFade * twinkle * (0.34 + 0.56 * crest) * u_intensity, 0.0, 0.95);
 }
 `;
 
 const VAULT_FRAG_SHADER = `
 precision highp float;
-varying vec2 v_uv;
-uniform vec2 u_res;
-uniform float u_time;
-uniform float u_intensity;
-
-float hash(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-}
-
-float noise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
-    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
-    u.y
-  );
-}
-
-mat2 rot(float a) {
-  float c = cos(a);
-  float s = sin(a);
-  return mat2(c, -s, s, c);
-}
-
-float fbm(vec2 p) {
-  float v = 0.0;
-  float a = 0.52;
-  mat2 m = mat2(0.82, 0.57, -0.57, 0.82);
-  for (int i = 0; i < 4; i++) {
-    v += a * noise(p);
-    p = m * p * 2.04 + vec2(1.7, 9.2);
-    a *= 0.5;
-  }
-  return v;
-}
-
-vec3 aces(vec3 x) {
-  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-}
+varying vec3 v_color;
+varying float v_alpha;
 
 void main() {
-  vec2 uv = v_uv;
-  vec2 p = (gl_FragCoord.xy - 0.5 * u_res) / min(u_res.x, u_res.y);
-  float t = u_time;
-
-  // Deep obsidian-sapphire studio backdrop
-  vec3 col = mix(vec3(0.014, 0.020, 0.055), vec3(0.028, 0.036, 0.095), smoothstep(0.0, 1.0, uv.y));
-  col += vec3(0.03, 0.018, 0.065) * smoothstep(1.2, 0.0, length(p - vec2(-0.55, 0.35)));
-  col += vec3(0.05, 0.032, 0.010) * smoothstep(1.1, 0.0, length(p - vec2(0.55, -0.35)));
-
-  // Domain-warped volumetric fluid aurora nebula
-  vec2 q = p * vec2(0.95, 1.15);
-  float n1 = fbm(q * 1.45 + vec2(t * 0.14, -t * 0.09));
-  float n2 = fbm(q * 1.9 + vec2(n1 * 2.1 - t * 0.11, n1 * 1.6 + t * 0.08));
-  float n3 = fbm(q * 2.6 + vec2(n2 * 1.8 + t * 0.07, -n1 * 1.9));
-
-  vec3 nebulaCol = mix(vec3(0.04, 0.18, 0.48), vec3(0.32, 0.18, 0.68), smoothstep(0.25, 0.78, n2));
-  nebulaCol = mix(nebulaCol, vec3(0.85, 0.52, 0.16), smoothstep(0.58, 0.92, n3) * 0.65);
-  col += nebulaCol * pow(smoothstep(0.22, 0.88, n2), 1.55) * 0.55;
-
-  // 6 luminous 3D-warped plasma aurora silk ribbons (electric cyan, royal violet, liquid gold)
-  vec3 ribbonAcc = vec3(0.0);
-  for (int i = 0; i < 6; i++) {
-    float fi = float(i);
-    float phase = fi * 1.18;
-    float yShift = (fi - 2.5) * 0.17;
-    float slope = mix(-0.34, 0.28, fi / 5.0);
-    float x = p.x;
-    float wave =
-      sin(x * (2.2 + fi * 0.35) + t * (0.58 + fi * 0.08) + phase + n1 * 2.2) * 0.16 +
-      cos(x * (3.7 - fi * 0.22) - t * (0.44 + fi * 0.06) + n2 * 1.9) * 0.08 +
-      sin(x * 1.15 - t * 0.28 + phase) * 0.11;
-    float d = abs(p.y - (yShift + x * slope + wave));
-
-    // Tight razor plasma filament + broad volumetric glow halo
-    float core = exp(-d * 34.0) * (0.65 + 0.35 * sin(x * 4.5 - t * 1.6 + phase));
-    float halo = exp(-d * 6.8) * 0.42;
-
-    vec3 tint =
-      i < 2 ? mix(vec3(0.18, 0.72, 1.0), vec3(0.56, 0.42, 1.0), 0.5 + 0.5 * sin(x * 1.6 + t * 0.5 + fi)) :
-      i < 4 ? mix(vec3(0.28, 0.92, 0.78), vec3(0.42, 0.78, 1.0), 0.5 + 0.5 * cos(x * 1.9 - t * 0.6 + fi)) :
-              mix(vec3(1.0, 0.74, 0.30), vec3(0.96, 0.56, 0.92), 0.5 + 0.5 * sin(x * 1.4 + t * 0.4 + fi));
-
-    float pulse = 0.72 + 0.28 * sin(t * 1.15 + fi * 1.7 + x * 2.1);
-    ribbonAcc += tint * (halo * 0.58 + core * 1.35) * pulse;
-    ribbonAcc += vec3(0.95, 0.98, 1.0) * pow(core, 2.2) * 0.45;
-  }
-  col += ribbonAcc * 0.56;
-
-  // Dramatic 3D angled glowing Vault energy ring / singularity (upper-right & lower-left)
-  vec2 rc1 = rot(0.32) * (p - vec2(0.46, 0.14));
-  rc1.y *= 2.15;
-  float rDist1 = abs(length(rc1) - 0.46);
-  float ang1 = atan(rc1.y, rc1.x);
-  float arcSpin1 = pow(0.5 + 0.5 * sin(ang1 * 2.0 - t * 1.25), 2.5);
-  float arcFlare1 = pow(0.5 + 0.5 * cos(ang1 - t * 0.85), 8.0);
-  float ringGlow1 = exp(-rDist1 * 26.0) * (0.42 + 0.85 * arcSpin1 + 0.9 * arcFlare1) + exp(-rDist1 * 6.5) * (0.22 + 0.28 * arcSpin1);
-  vec3 ringCol1 = mix(vec3(0.26, 0.80, 1.0), vec3(1.0, 0.80, 0.40), 0.5 + 0.5 * sin(ang1 + t * 0.5));
-  col += ringCol1 * ringGlow1 * 0.62;
-
-  vec2 rc2 = rot(-0.28) * (p - vec2(-0.48, -0.18));
-  rc2.y *= 2.35;
-  float rDist2 = abs(length(rc2) - 0.54);
-  float ang2 = atan(rc2.y, rc2.x);
-  float arcSpin2 = pow(0.5 + 0.5 * sin(ang2 * 2.0 + t * 0.95), 2.5);
-  float ringGlow2 = exp(-rDist2 * 24.0) * (0.35 + 0.78 * arcSpin2) + exp(-rDist2 * 6.0) * (0.18 + 0.24 * arcSpin2);
-  vec3 ringCol2 = mix(vec3(0.68, 0.46, 1.0), vec3(0.26, 0.90, 0.76), 0.5 + 0.5 * cos(ang2 - t * 0.45));
-  col += ringCol2 * ringGlow2 * 0.52;
-
-  // Volumetric diagonal light shafts
-  float beam1 = pow(max(0.0, 1.0 - abs(p.x * 0.55 + p.y * 0.82 - 0.12 * sin(t * 0.35)) * 1.4), 3.2);
-  float beam2 = pow(max(0.0, 1.0 - abs(p.x * 0.65 - p.y * 0.75 + 0.14 * cos(t * 0.28)) * 1.5), 3.6);
-  col += vec3(0.20, 0.58, 0.95) * beam1 * (0.16 + 0.12 * n3);
-  col += vec3(0.95, 0.68, 0.28) * beam2 * (0.13 + 0.10 * n1);
-
-  // Subtle edge vignette & filmic ACES tone-mapping
-  float vig = smoothstep(1.55, 0.28, length(p * vec2(0.75, 0.92)));
-  col *= mix(0.68, 1.08, vig);
-  col = aces(col * u_intensity);
-  gl_FragColor = vec4(col, 1.0);
+  vec2 c = gl_PointCoord - vec2(0.5);
+  float r2 = dot(c, c);
+  if (r2 > 0.25) discard;
+  float core = exp(-r2 * 42.0);
+  float halo = exp(-r2 * 10.5) * 0.42;
+  float a = (core + halo) * v_alpha;
+  vec3 col = v_color + vec3(0.28) * core;
+  gl_FragColor = vec4(col, a);
 }
 `;
 
@@ -380,6 +346,43 @@ function createShaderProgram(gl: WebGLRenderingContext): WebGLProgram | null {
   return program;
 }
 
+function buildParticleGeometry(cols: number, rows: number, dustCount: number) {
+  const waveTotal = cols * rows * 2; // lower main sea + upper horizon sea
+  const total = waveTotal + dustCount;
+  const data = new Float32Array(total * 4);
+  let ptr = 0;
+
+  const hash = (n: number) => {
+    const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+    return x - Math.floor(x);
+  };
+
+  for (let tier = 0; tier < 2; tier++) {
+    for (let r = 0; r < rows; r++) {
+      const gz = r / Math.max(1, rows - 1);
+      for (let c = 0; c < cols; c++) {
+        const idx = tier * rows * cols + r * cols + c;
+        const jx = (hash(idx * 1.13) - 0.5) * (1.4 / cols);
+        const jz = (hash(idx * 2.17) - 0.5) * (0.8 / rows);
+        data[ptr++] = (c / Math.max(1, cols - 1)) * 2 - 1 + jx;
+        data[ptr++] = Math.max(0, Math.min(1, gz + jz));
+        data[ptr++] = hash(idx * 3.71 + 19.3);
+        data[ptr++] = tier === 0 ? 0.25 : 0.65;
+      }
+    }
+  }
+
+  for (let i = 0; i < dustCount; i++) {
+    const idx = waveTotal + i;
+    data[ptr++] = hash(idx * 1.91 + 7.1) * 2 - 1;
+    data[ptr++] = hash(idx * 2.83 + 13.7);
+    data[ptr++] = hash(idx * 4.19 + 29.3);
+    data[ptr++] = 0.9;
+  }
+
+  return { data, count: total };
+}
+
 function SilverCanvas({ playing }: { playing: boolean }) {
   const glCanvasRef = useRef<HTMLCanvasElement>(null);
   const fxCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -395,199 +398,176 @@ function SilverCanvas({ playing }: { playing: boolean }) {
     if (!fx) return;
 
     let program: WebGLProgram | null = null;
-    let quadBuf: WebGLBuffer | null = null;
-    let uRes: WebGLUniformLocation | null = null;
+    let buf: WebGLBuffer | null = null;
+    let particleCount = 0;
     let uTime: WebGLUniformLocation | null = null;
+    let uAspect: WebGLUniformLocation | null = null;
+    let uDpr: WebGLUniformLocation | null = null;
+    let uMouse: WebGLUniformLocation | null = null;
     let uIntensity: WebGLUniformLocation | null = null;
 
     if (gl) {
       program = createShaderProgram(gl);
       if (program) {
-        quadBuf = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-        const aPos = gl.getAttribLocation(program, "a_pos");
-        gl.enableVertexAttribArray(aPos);
-        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
-        uRes = gl.getUniformLocation(program, "u_res");
+        const geom = buildParticleGeometry(62, 30, 820);
+        particleCount = geom.count;
+        buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, geom.data, gl.STATIC_DRAW);
+        const aGrid = gl.getAttribLocation(program, "a_grid");
+        const aRand = gl.getAttribLocation(program, "a_rand");
+        gl.enableVertexAttribArray(aGrid);
+        gl.vertexAttribPointer(aGrid, 2, gl.FLOAT, false, 16, 0);
+        gl.enableVertexAttribArray(aRand);
+        gl.vertexAttribPointer(aRand, 2, gl.FLOAT, false, 16, 8);
         uTime = gl.getUniformLocation(program, "u_time");
+        uAspect = gl.getUniformLocation(program, "u_aspect");
+        uDpr = gl.getUniformLocation(program, "u_dpr");
+        uMouse = gl.getUniformLocation(program, "u_mouse");
         uIntensity = gl.getUniformLocation(program, "u_intensity");
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
       }
     }
 
-    const { sin, cos, pow, PI, abs, max, min } = Math;
+    const { sin, cos, PI, abs, max, min, hypot } = Math;
     let W = 0;
     let H = 0;
-    let glW = 0;
-    let glH = 0;
+    let dprNow = 1;
     let visible = true;
     let disposed = false;
     let frame = 0;
     let last: number | undefined;
+    const mouseTarget = { x: 0, y: 0 };
+    const mouseSmooth = { x: 0, y: 0 };
 
-    // 96 rising stardust sparks & diamond star-flares (ice-cyan, molten gold, pearl-violet)
-    const sparks = Array.from({ length: 96 }, (_, idx) => {
+    const onPointerMove = (e: PointerEvent) => {
+      if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
+      mouseTarget.x = (e.clientX / window.innerWidth) * 2 - 1;
+      mouseTarget.y = -((e.clientY / window.innerHeight) * 2 - 1);
+    };
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+
+    // Foreground constellation network nodes (crisp floating particles + ultra-fine energy links)
+    const nodes = Array.from({ length: 58 }, (_, idx) => {
       const s1 = abs(sin(idx * 127.1 + 311.7) * 43758.5453) % 1;
       const s2 = abs(sin(idx * 269.5 + 183.3) * 43758.5453) % 1;
       const s3 = abs(sin(idx * 419.2 + 97.1) * 43758.5453) % 1;
-      const tone = idx % 4 === 0 ? "255,212,126" : idx % 3 === 0 ? "118,224,255" : idx % 5 === 0 ? "132,248,208" : "216,196,255";
+      const gold = idx % 7 === 0;
       return {
         x: s1,
         y: s2,
-        r: 0.9 + s3 * 2.2,
-        vx: (s3 - 0.5) * 0.018,
-        vy: -0.012 - s1 * 0.026,
+        vx: (s3 - 0.5) * 0.015,
+        vy: (s1 - 0.5) * 0.012 - 0.004,
+        r: 1.0 + s3 * 1.7,
         phase: s2 * PI * 2,
-        speed: 1.4 + s3 * 2.6,
-        flare: idx % 7 === 0,
-        tone,
+        gold,
       };
     });
 
-    const drawFallbackBackdrop = (time: number) => {
-      const bg = fx.createLinearGradient(0, 0, W, H);
-      bg.addColorStop(0, "#050918");
-      bg.addColorStop(0.5, "#0a112b");
-      bg.addColorStop(1, "#080719");
+    const drawFallbackParticles = (time: number) => {
+      const bg = fx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, "#04060e");
+      bg.addColorStop(0.5, "#060916");
+      bg.addColorStop(1, "#04050c");
       fx.fillStyle = bg;
       fx.fillRect(0, 0, W, H);
 
-      const glows: [number, number, number, string, number][] = [
-        [0.2 + sin(time * 0.3) * 0.08, 0.25, 0.55, "56,189,248", 0.38],
-        [0.78 - cos(time * 0.25) * 0.08, 0.28, 0.52, "139,92,246", 0.34],
-        [0.68 + sin(time * 0.22) * 0.07, 0.78, 0.52, "251,191,36", 0.28],
-      ];
-      for (const [gx, gy, gr, rgb, a] of glows) {
-        const g = fx.createRadialGradient(W * gx, H * gy, 0, W * gx, H * gy, max(W, H) * gr);
-        g.addColorStop(0, `rgba(${rgb},${a})`);
-        g.addColorStop(1, `rgba(${rgb},0)`);
-        fx.fillStyle = g;
-        fx.fillRect(0, 0, W, H);
-      }
-    };
-
-    const drawCometOrbit = (
-      time: number,
-      cx: number,
-      cy: number,
-      rx: number,
-      ry: number,
-      rotAngle: number,
-      baseRgb: string,
-      headRgb: string,
-      speed: number,
-      phase: number,
-    ) => {
       fx.save();
-      fx.translate(W * cx, H * cy);
-      fx.rotate(rotAngle);
-      const scale = min(W, H);
-      const ax = rx * scale;
-      const ay = ry * scale;
-
-      fx.strokeStyle = `rgba(${baseRgb},0.22)`;
-      fx.lineWidth = max(1, H / 900);
-      fx.beginPath();
-      fx.ellipse(0, 0, ax, ay, 0, 0, PI * 2);
-      fx.stroke();
-
-      const head = (time * speed + phase) % (PI * 2);
-      const tailLen = 1.45;
-      const segs = 36;
-      for (let s = 0; s < segs; s++) {
-        const f0 = s / segs;
-        const f1 = (s + 1) / segs;
-        const a0 = head - tailLen * (1 - f0);
-        const a1 = head - tailLen * (1 - f1);
-        const power = pow(f1, 2.2);
-        fx.strokeStyle = `rgba(${headRgb},${(0.92 * power).toFixed(3)})`;
-        fx.lineWidth = max(1.2, H / 720) * (0.45 + 2.4 * power);
-        fx.beginPath();
-        fx.moveTo(cos(a0) * ax, sin(a0) * ay);
-        fx.lineTo(cos(a1) * ax, sin(a1) * ay);
-        fx.stroke();
+      fx.globalCompositeOperation = "lighter";
+      const cols = 38;
+      const rows = 18;
+      for (let r = 0; r < rows; r++) {
+        const gz = r / (rows - 1);
+        const persp = 1.5 / (0.8 + gz * 3.2);
+        for (let c = 0; c < cols; c++) {
+          const gx = (c / (cols - 1)) * 2 - 1;
+          const x = gx * 2.2;
+          const z = 0.8 + gz * 3.2;
+          const wave = sin(x * 1.5 + z * 1.2 - time * 0.6) * 0.22 + cos(x * 2.2 - z * 1.5 + time * 0.45) * 0.12;
+          const px = W * 0.5 + x * persp * W * 0.32;
+          const py = H * 0.74 - (wave - gz * 0.25) * persp * H * 0.48;
+          const rad = max(1, (2.6 - gz * 1.4) * persp * dprNow);
+          const alpha = max(0, min(0.75, (1 - gz * 0.78) * (0.35 + wave * 1.1)));
+          fx.fillStyle = `rgba(170,210,255,${alpha.toFixed(3)})`;
+          fx.beginPath();
+          fx.arc(px, py, rad, 0, PI * 2);
+          fx.fill();
+        }
       }
-
-      // Luminous comet head star-flare
-      const hx = cos(head) * ax;
-      const hy = sin(head) * ay;
-      const hr = max(12, H * 0.018);
-      const hg = fx.createRadialGradient(hx, hy, 0, hx, hy, hr);
-      hg.addColorStop(0, "rgba(255,255,255,0.95)");
-      hg.addColorStop(0.32, `rgba(${headRgb},0.65)`);
-      hg.addColorStop(1, `rgba(${headRgb},0)`);
-      fx.fillStyle = hg;
-      fx.beginPath();
-      fx.arc(hx, hy, hr, 0, PI * 2);
-      fx.fill();
       fx.restore();
     };
 
     const draw = (time: number) => {
-      if (gl && program) {
-        gl.viewport(0, 0, glW, glH);
+      mouseSmooth.x += (mouseTarget.x - mouseSmooth.x) * 0.05;
+      mouseSmooth.y += (mouseTarget.y - mouseSmooth.y) * 0.05;
+
+      if (gl && program && particleCount > 0) {
+        gl.viewport(0, 0, W, H);
+        gl.clearColor(0.015, 0.020, 0.046, 1.0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
         gl.useProgram(program);
-        gl.uniform2f(uRes, glW, glH);
         gl.uniform1f(uTime, time);
-        gl.uniform1f(uIntensity, 1.18);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.uniform1f(uAspect, W / max(1, H));
+        gl.uniform1f(uDpr, dprNow);
+        gl.uniform2f(uMouse, mouseSmooth.x, mouseSmooth.y);
+        gl.uniform1f(uIntensity, 1.08);
+        gl.drawArrays(gl.POINTS, 0, particleCount);
         fx.clearRect(0, 0, W, H);
       } else {
-        drawFallbackBackdrop(time);
+        drawFallbackParticles(time);
+      }
+
+      // Crisp constellation particles & ultra-fine connecting filaments
+      const maxLink = min(W, H) * 0.17;
+      const pts: Array<{ x: number; y: number; r: number; tw: number; gold: boolean }> = [];
+      for (const n of nodes) {
+        const nx = ((n.x + time * n.vx + mouseSmooth.x * 0.018) % 1 + 1) % 1;
+        const ny = ((n.y + time * n.vy - mouseSmooth.y * 0.015) % 1 + 1) % 1;
+        const tw = 0.42 + 0.58 * (0.5 + 0.5 * sin(time * 1.9 + n.phase));
+        pts.push({ x: nx * W, y: ny * H, r: n.r * dprNow, tw, gold: n.gold });
       }
 
       fx.save();
       fx.globalCompositeOperation = "lighter";
+      fx.lineWidth = max(0.6, 0.65 * dprNow);
 
-      // Crisp 3D precision comet orbits
-      drawCometOrbit(time, 0.78, 0.24, 0.46, 0.2, -0.32, "120,208,255", "184,238,255", 0.55, 0.3);
-      drawCometOrbit(time, 0.22, 0.76, 0.52, 0.22, 0.28, "255,204,116", "255,228,162", -0.46, 2.9);
-
-      // Rising glowing stardust sparks + trailing light tails + 4-point diamond flares
-      for (const s of sparks) {
-        const sx = ((s.x + time * s.vx + sin(time * 0.6 + s.phase) * 0.015) % 1 + 1) % 1;
-        const sy = ((s.y + time * s.vy) % 1 + 1) % 1;
-        const tw = 0.28 + 0.72 * pow(0.5 + 0.5 * sin(time * s.speed + s.phase), 2);
-        const rad = s.r * max(0.95, H / 900);
-        const px = sx * W;
-        const py = sy * H;
-
-        // Subtle rising tail
-        fx.strokeStyle = `rgba(${s.tone},${(0.32 * tw).toFixed(3)})`;
-        fx.lineWidth = max(0.8, rad * 0.55);
-        fx.beginPath();
-        fx.moveTo(px, py);
-        fx.lineTo(px - s.vx * W * 0.45, py - s.vy * H * 0.55);
-        fx.stroke();
-
-        const g = fx.createRadialGradient(px, py, 0, px, py, rad * 4.2);
-        g.addColorStop(0, `rgba(255,255,255,${(0.92 * tw).toFixed(3)})`);
-        g.addColorStop(0.28, `rgba(${s.tone},${(0.62 * tw).toFixed(3)})`);
-        g.addColorStop(1, `rgba(${s.tone},0)`);
-        fx.fillStyle = g;
-        fx.beginPath();
-        fx.arc(px, py, rad * 4.2, 0, PI * 2);
-        fx.fill();
-
-        if (s.flare && tw > 0.55) {
-          const arm = rad * 7.5 * tw;
-          fx.strokeStyle = `rgba(${s.tone},${(0.65 * tw).toFixed(3)})`;
-          fx.lineWidth = max(0.8, rad * 0.4);
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        for (let j = i + 1; j < pts.length; j++) {
+          const b = pts[j];
+          const dist = hypot(a.x - b.x, a.y - b.y);
+          if (dist >= maxLink) continue;
+          const fade = (1 - dist / maxLink) ** 1.7;
+          const lineAlpha = fade * 0.24 * min(a.tw, b.tw);
+          fx.strokeStyle = a.gold || b.gold
+            ? `rgba(255,212,142,${(lineAlpha * 0.85).toFixed(3)})`
+            : `rgba(154,198,255,${lineAlpha.toFixed(3)})`;
           fx.beginPath();
-          fx.moveTo(px - arm, py);
-          fx.lineTo(px + arm, py);
-          fx.moveTo(px, py - arm);
-          fx.lineTo(px, py + arm);
+          fx.moveTo(a.x, a.y);
+          fx.lineTo(b.x, b.y);
           fx.stroke();
         }
       }
 
+      for (const p of pts) {
+        const glowR = p.r * 3.8;
+        const g = fx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glowR);
+        const rgb = p.gold ? "255,214,142" : "180,218,255";
+        g.addColorStop(0, `rgba(255,255,255,${(0.88 * p.tw).toFixed(3)})`);
+        g.addColorStop(0.3, `rgba(${rgb},${(0.45 * p.tw).toFixed(3)})`);
+        g.addColorStop(1, `rgba(${rgb},0)`);
+        fx.fillStyle = g;
+        fx.beginPath();
+        fx.arc(p.x, p.y, glowR, 0, PI * 2);
+        fx.fill();
+      }
       fx.restore();
     };
 
     const tick = (now: number) => {
       if (disposed || !playing || !visible || !W || !H) return;
-      if (last === undefined || now - last >= 28) {
+      if (last === undefined || now - last >= 22) {
         if (last !== undefined) elapsed.current += min(0.08, (now - last) / 1000);
         last = now;
         draw(elapsed.current);
@@ -609,19 +589,15 @@ function SilverCanvas({ playing }: { playing: boolean }) {
       const dpr = min(typeof devicePixelRatio === "number" ? devicePixelRatio || 1 : 1, 2);
       const w = Math.round(width * dpr);
       const h = Math.round(height * dpr);
-      // Render WebGL shader at crisp 0.72x scale for silky 60fps across all GPUs
-      const gw = max(1, Math.round(width * min(dpr, 1.35) * 0.75));
-      const gh = max(1, Math.round(height * min(dpr, 1.35) * 0.75));
-      if (W === w && H === h && glW === gw && glH === gh) return;
+      if (W === w && H === h && dprNow === dpr) return;
       W = w;
       H = h;
-      glW = gw;
-      glH = gh;
+      dprNow = dpr;
       if (W && H) {
         fxCanvas.width = W;
         fxCanvas.height = H;
-        glCanvas.width = glW;
-        glCanvas.height = glH;
+        glCanvas.width = W;
+        glCanvas.height = H;
         draw(elapsed.current);
       }
       sync();
@@ -640,10 +616,11 @@ function SilverCanvas({ playing }: { playing: boolean }) {
     return () => {
       disposed = true;
       if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", onPointerMove);
       sizing?.disconnect();
       visibility?.disconnect();
       if (gl) {
-        if (quadBuf) gl.deleteBuffer(quadBuf);
+        if (buf) gl.deleteBuffer(buf);
         if (program) gl.deleteProgram(program);
       }
     };

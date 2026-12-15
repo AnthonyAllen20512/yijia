@@ -20,7 +20,7 @@ import { oracleErrorAbi, premiumReaderAbi, premiumVaultAbi } from "./VaultABI";
 
 // These are the two fixed external contracts declared in manifest.match.bindings.
 const BSC_READER = "0x00f469c5fee0504457fbf85fc7b4433edcfa8bb7";
-const BSC_TESTNET_READER = "0xF68df29240906de42F931683F73519ba82F189A6";
+const BSC_TESTNET_READER = "0x236D87f192418D4Eb9BAA50CEE339a74D5a2E586";
 
 function resolvePremiumReader(context: FlapVaultSdk["context"]) {
   const { chainId, factoryAddress, manifest } = context;

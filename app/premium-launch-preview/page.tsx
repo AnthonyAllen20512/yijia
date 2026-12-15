@@ -28,7 +28,7 @@ const PREMIUM_CURVE_FACTORY_SCHEMA: VaultLaunchSchema = {
     { name: "referralGen1Bps", fieldType: "uint16", description: "一代直推奖励比例（默认10%；一二代合计上限50%；邀请权重为0时填0）", decimals: 2 },
     { name: "referralGen2Bps", fieldType: "uint16", description: "二代间推奖励比例（默认5%；一二代合计上限50%；邀请权重为0时填0）", decimals: 2 },
     { name: "minStakePrincipal", fieldType: "uint256", description: "单笔最低质押/邀请门槛（默认1000e18即1000枚；开启邀请须>=1000枚，最高不超过代币总量的3%）", decimals: 18 },
-    { name: "rootInviter", fieldType: "address", description: "创世0号邀请人EOA地址（开启邀请时必填且不可为0x0、黑洞、金库自身或合约地址；邀请权重为0时填0x0）", decimals: 0 },
+    { name: "rootInviter", fieldType: "address", description: "创世0号邀请人地址（开启邀请时必填且不可为0x0；邀请权重为0时填0x0）", decimals: 0 },
   ],
 };
 

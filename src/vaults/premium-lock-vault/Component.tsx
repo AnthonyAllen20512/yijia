@@ -213,10 +213,9 @@ function SilverMark() {
 
 const VAULT_VERT_SHADER = `
 precision highp float;
-attribute vec2 a_grid;
-attribute vec2 a_rand;
+attribute vec2 a_uv;
+attribute vec2 a_meta; // x = random seed 0..1, y = stream kind (0.0=main wave, 0.5=counter wave, 1.0=floating sparks)
 uniform float u_time;
-uniform float u_aspect;
 uniform float u_dpr;
 uniform vec2 u_mouse;
 uniform float u_intensity;
@@ -225,74 +224,124 @@ varying float v_alpha;
 
 void main() {
   float t = u_time;
-  float kind = a_rand.y;
-  float seed = a_rand.x;
+  float seed = a_meta.x;
+  float kind = a_meta.y;
 
-  vec3 pos;
-  float crest = 0.0;
+  vec2 ndc;
+  float persp = 1.0;
+  float crest = 0.5;
   float sizeBase = 2.6;
+  vec3 col = vec3(0.55, 0.82, 1.0);
+  float alphaBase = 0.65;
 
-  if (kind < 0.78) {
-    // Dual-tier 3D perspective particle wave ocean (lower main sea + upper mirrored horizon drift)
-    bool upper = kind > 0.52;
-    float gx = a_grid.x; // -1..1
-    float gz = a_grid.y; // 0..1 (near -> far)
-    float x = gx * 2.85 + sin(t * 0.14 + seed * 6.2831) * 0.06;
-    float z = 0.72 + gz * 3.85;
+  if (kind < 0.25) {
+    // Stream 1: Hero 3D sculptural particle wave sweeping bottom-left -> center -> top-right (Ice Cyan -> Diamond Silver -> Champagne Gold)
+    float u = a_uv.x; // -1..1
+    float v = a_uv.y; // -1..1
+    float jitterU = (seed - 0.5) * 0.016;
+    float jitterV = (fract(seed * 17.3) - 0.5) * 0.032;
+    float uu = u + jitterU;
+    float vv = v + jitterV;
 
-    float flow = t * (upper ? 0.42 : 0.58);
-    float w1 = sin(x * 1.45 + z * 1.15 - flow) * 0.24;
-    float w2 = cos(x * 2.35 - z * 1.65 + flow * 0.78) * 0.13;
-    float w3 = sin((x + z) * 0.9 + flow * 0.45) * 0.16;
-    float waveH = w1 + w2 + w3;
+    float spineY =
+      uu * 0.38 +
+      sin(uu * 2.35 - t * 0.62) * 0.17 +
+      cos(uu * 1.25 + t * 0.36) * 0.085;
 
-    float baseY = upper ? (0.76 + gz * 0.34) : (-0.72 - gz * 0.22);
-    float y = baseY + waveH * (upper ? 0.72 : 1.0) + (upper ? 0.12 : -0.06) * x;
+    float twist = uu * 2.15 + t * 0.42 + sin(uu * 2.8 - t * 0.48) * 0.42;
+    float ripple = sin(uu * 4.8 + vv * 3.1 - t * 1.05) * 0.055 + cos(uu * 3.1 - vv * 4.0 + t * 0.72) * 0.035;
+    float yOff = vv * 0.36 * cos(twist) + ripple;
+    float zDepth = 2.25 + vv * 0.58 * sin(twist) + cos(uu * 2.2 - t * 0.45) * 0.16;
 
-    pos = vec3(x, y, z);
-    crest = smoothstep(0.08, 0.46, waveH);
-    sizeBase = mix(3.4, 1.5, gz) * (0.85 + 0.55 * crest);
+    persp = 2.25 / max(1.15, zDepth);
+    float parallaxX = u_mouse.x * 0.055 * (persp - 0.72);
+    float parallaxY = u_mouse.y * 0.045 * (persp - 0.72);
+
+    ndc = vec2(
+      (uu * 1.12 + vv * 0.07 * sin(twist)) * (0.86 + 0.14 * persp) + parallaxX,
+      (spineY + yOff) * (0.76 + 0.24 * persp) + parallaxY
+    );
+
+    float foldSheen = 1.0 - abs(cos(twist)); // brightest where the 3D particle sheet folds edge-on
+    float waveGlint = pow(0.5 + 0.5 * sin(uu * 5.2 - t * 1.45 + vv * 2.4), 3.0);
+    crest = clamp(0.35 * foldSheen + 0.65 * waveGlint, 0.0, 1.0);
+
+    vec3 deepCyan = vec3(0.16, 0.64, 1.0);
+    vec3 icePearl = vec3(0.76, 0.93, 1.0);
+    vec3 champGold = vec3(1.0, 0.78, 0.38);
+
+    float gradMix = smoothstep(-0.85, 0.85, uu + 0.25 * sin(t * 0.35 + vv * 1.5));
+    col = mix(deepCyan, champGold, gradMix * 0.78);
+    col = mix(col, icePearl, smoothstep(0.45, 0.95, crest) * 0.62);
+
+    float edgeV = 1.0 - pow(abs(v), 2.4);
+    float twinkle = 0.68 + 0.32 * sin(t * (2.0 + seed * 3.0) + seed * 41.2);
+    sizeBase = mix(1.9, 3.9, crest) * (0.75 + 0.45 * fract(seed * 9.7));
+    alphaBase = (0.36 + 0.56 * crest) * (0.32 + 0.68 * edgeV) * twinkle;
+  } else if (kind < 0.75) {
+    // Stream 2: Counter-sweeping 3D particle aurora top-left -> center-low -> bottom-right (Royal Sapphire -> Mint Emerald -> Ice Blue)
+    float u = a_uv.x;
+    float v = a_uv.y;
+    float uu = u + (seed - 0.5) * 0.018;
+    float vv = v + (fract(seed * 23.1) - 0.5) * 0.036;
+
+    float spineY =
+      -uu * 0.34 +
+      cos(uu * 2.1 + t * 0.52) * 0.18 +
+      sin(uu * 1.4 - t * 0.30) * 0.09;
+
+    float twist = -uu * 1.95 + t * 0.35 + 1.35 + cos(uu * 2.4 + t * 0.4) * 0.38;
+    float ripple = cos(uu * 4.2 - vv * 3.4 + t * 0.92) * 0.05;
+    float yOff = vv * 0.38 * cos(twist) + ripple;
+    float zDepth = 2.55 + vv * 0.54 * sin(twist) + sin(uu * 2.0 + t * 0.4) * 0.16;
+
+    persp = 2.25 / max(1.3, zDepth);
+    float parallaxX = u_mouse.x * 0.042 * (persp - 0.68);
+    float parallaxY = u_mouse.y * 0.034 * (persp - 0.68);
+
+    ndc = vec2(
+      (uu * 1.12 - vv * 0.06 * sin(twist)) * (0.86 + 0.14 * persp) + parallaxX,
+      (spineY + yOff) * (0.78 + 0.22 * persp) + parallaxY
+    );
+
+    float foldSheen = 1.0 - abs(cos(twist));
+    float waveGlint = pow(0.5 + 0.5 * cos(uu * 4.6 + t * 1.25 - vv * 2.2), 3.0);
+    crest = clamp(0.4 * foldSheen + 0.6 * waveGlint, 0.0, 1.0);
+
+    vec3 sapphire = vec3(0.24, 0.48, 1.0);
+    vec3 emerald = vec3(0.26, 0.90, 0.72);
+    vec3 paleSilver = vec3(0.74, 0.88, 1.0);
+
+    float gradMix = smoothstep(-0.9, 0.9, uu + 0.3 * cos(t * 0.3 + vv));
+    col = mix(sapphire, emerald, gradMix * 0.82);
+    col = mix(col, paleSilver, smoothstep(0.5, 0.95, crest) * 0.52);
+
+    float edgeV = 1.0 - pow(abs(v), 2.3);
+    float twinkle = 0.65 + 0.35 * cos(t * (1.8 + seed * 2.6) + seed * 37.9);
+    sizeBase = mix(1.7, 3.5, crest) * (0.75 + 0.4 * fract(seed * 13.3));
+    alphaBase = (0.30 + 0.48 * crest) * (0.30 + 0.70 * edgeV) * twinkle;
   } else {
-    // Volumetric deep-space floating stardust particles
-    float x = a_grid.x * 2.95 + sin(t * 0.18 + seed * 6.2831) * 0.18;
-    float y = mod(a_grid.y * 2.6 + t * (0.045 + seed * 0.06) + 1.3, 2.6) - 1.3;
-    float z = 0.85 + fract(seed * 7.31) * 3.6;
-    pos = vec3(x, y, z);
-    crest = smoothstep(0.55, 0.98, sin(t * (1.2 + seed * 2.2) + seed * 19.0) * 0.5 + 0.5);
-    sizeBase = mix(3.2, 1.4, (z - 0.85) / 3.6) * (0.75 + 0.65 * crest);
+    // Layer 3: Drifting volumetric stardust sparks across the full viewport
+    float driftX = mod(a_uv.x + t * (0.025 + seed * 0.032) + 1.1, 2.2) - 1.1;
+    float driftY = mod(a_uv.y + t * (0.022 + fract(seed * 5.7) * 0.035) + 1.1, 2.2) - 1.1;
+    float zDepth = 1.35 + fract(seed * 11.9) * 2.4;
+    persp = 2.25 / zDepth;
+
+    ndc = vec2(
+      driftX + sin(t * 0.5 + seed * 12.56) * 0.04 + u_mouse.x * 0.07 * (persp - 0.65),
+      driftY + cos(t * 0.42 + seed * 9.42) * 0.04 + u_mouse.y * 0.055 * (persp - 0.65)
+    );
+
+    float twinkle = pow(0.5 + 0.5 * sin(t * (1.6 + seed * 3.4) + seed * 53.0), 2.0);
+    col = seed > 0.66 ? vec3(1.0, 0.82, 0.48) : seed > 0.33 ? vec3(0.52, 0.86, 1.0) : vec3(0.45, 0.94, 0.78);
+    sizeBase = mix(1.8, 4.4, fract(seed * 19.1)) * (0.65 + 0.55 * twinkle);
+    alphaBase = (0.28 + 0.68 * twinkle) * smoothstep(3.8, 1.4, zDepth);
   }
 
-  // Subtle 3D camera parallax tilt from mouse & gentle breathing sway
-  float yaw = u_mouse.x * 0.14 + sin(t * 0.16) * 0.04;
-  float pitch = u_mouse.y * 0.08 + cos(t * 0.13) * 0.025;
-  float cy = cos(yaw), sy = sin(yaw);
-  float cp = cos(pitch), sp = sin(pitch);
-
-  vec3 p1 = vec3(pos.x * cy - (pos.z - 2.2) * sy, pos.y, pos.x * sy + (pos.z - 2.2) * cy + 2.2);
-  vec3 p2 = vec3(p1.x, p1.y * cp - (p1.z - 2.2) * sp, p1.y * sp + (p1.z - 2.2) * cp + 2.2);
-
-  float depth = max(0.35, p2.z);
-  float persp = 1.55 / depth;
-  vec2 ndc = vec2((p2.x * persp) / max(0.6, u_aspect), p2.y * persp);
-
   gl_Position = vec4(ndc, 0.0, 1.0);
-  gl_PointSize = clamp(sizeBase * persp * u_dpr * 2.05, 1.4, 22.0);
-
-  // Refined luxury monochrome ice-silver/sapphire palette with subtle champagne-gold wave crests
-  vec3 deepBlue = vec3(0.26, 0.52, 0.96);
-  vec3 iceSilver = vec3(0.76, 0.88, 1.0);
-  vec3 warmGold = vec3(1.0, 0.82, 0.52);
-
-  vec3 col = mix(deepBlue, iceSilver, smoothstep(0.0, 0.72, crest + seed * 0.25));
-  float isGold = step(0.84, fract(seed * 13.7)) * smoothstep(0.35, 0.95, crest);
-  col = mix(col, warmGold, isGold * 0.88);
-
-  float depthFade = smoothstep(4.9, 1.05, depth) * smoothstep(0.4, 0.95, depth);
-  float edgeFade = smoothstep(1.38, 0.42, abs(ndc.x)) * smoothstep(1.32, 0.45, abs(ndc.y));
-  float twinkle = 0.72 + 0.28 * sin(t * (1.8 + seed * 2.5) + seed * 31.4);
-
+  gl_PointSize = clamp(sizeBase * persp * u_dpr * 1.48, 1.6, 13.5);
   v_color = col;
-  v_alpha = clamp(depthFade * edgeFade * twinkle * (0.34 + 0.56 * crest) * u_intensity, 0.0, 0.95);
+  v_alpha = clamp(alphaBase * u_intensity, 0.0, 0.95);
 }
 `;
 
@@ -305,10 +354,10 @@ void main() {
   vec2 c = gl_PointCoord - vec2(0.5);
   float r2 = dot(c, c);
   if (r2 > 0.25) discard;
-  float core = exp(-r2 * 42.0);
-  float halo = exp(-r2 * 10.5) * 0.42;
+  float core = exp(-r2 * 38.0);
+  float halo = exp(-r2 * 9.5) * 0.48;
   float a = (core + halo) * v_alpha;
-  vec3 col = v_color + vec3(0.28) * core;
+  vec3 col = v_color + vec3(0.32) * core;
   gl_FragColor = vec4(col, a);
 }
 `;
@@ -346,9 +395,8 @@ function createShaderProgram(gl: WebGLRenderingContext): WebGLProgram | null {
   return program;
 }
 
-function buildParticleGeometry(cols: number, rows: number, dustCount: number) {
-  const waveTotal = cols * rows * 2; // lower main sea + upper horizon sea
-  const total = waveTotal + dustCount;
+function buildParticleRibbonGeometry(u1: number, v1: number, u2: number, v2: number, dustCount: number) {
+  const total = u1 * v1 + u2 * v2 + dustCount;
   const data = new Float32Array(total * 4);
   let ptr = 0;
 
@@ -357,27 +405,38 @@ function buildParticleGeometry(cols: number, rows: number, dustCount: number) {
     return x - Math.floor(x);
   };
 
-  for (let tier = 0; tier < 2; tier++) {
-    for (let r = 0; r < rows; r++) {
-      const gz = r / Math.max(1, rows - 1);
-      for (let c = 0; c < cols; c++) {
-        const idx = tier * rows * cols + r * cols + c;
-        const jx = (hash(idx * 1.13) - 0.5) * (1.4 / cols);
-        const jz = (hash(idx * 2.17) - 0.5) * (0.8 / rows);
-        data[ptr++] = (c / Math.max(1, cols - 1)) * 2 - 1 + jx;
-        data[ptr++] = Math.max(0, Math.min(1, gz + jz));
-        data[ptr++] = hash(idx * 3.71 + 19.3);
-        data[ptr++] = tier === 0 ? 0.25 : 0.65;
-      }
+  for (let i = 0; i < u1; i++) {
+    const u = (i / Math.max(1, u1 - 1)) * 2 - 1;
+    for (let j = 0; j < v1; j++) {
+      const v = (j / Math.max(1, v1 - 1)) * 2 - 1;
+      const idx = i * v1 + j;
+      data[ptr++] = u;
+      data[ptr++] = v;
+      data[ptr++] = hash(idx * 1.37 + 11.1);
+      data[ptr++] = 0.0;
     }
   }
 
+  const base2 = u1 * v1;
+  for (let i = 0; i < u2; i++) {
+    const u = (i / Math.max(1, u2 - 1)) * 2 - 1;
+    for (let j = 0; j < v2; j++) {
+      const v = (j / Math.max(1, v2 - 1)) * 2 - 1;
+      const idx = base2 + i * v2 + j;
+      data[ptr++] = u;
+      data[ptr++] = v;
+      data[ptr++] = hash(idx * 1.73 + 29.7);
+      data[ptr++] = 0.5;
+    }
+  }
+
+  const base3 = base2 + u2 * v2;
   for (let i = 0; i < dustCount; i++) {
-    const idx = waveTotal + i;
-    data[ptr++] = hash(idx * 1.91 + 7.1) * 2 - 1;
-    data[ptr++] = hash(idx * 2.83 + 13.7);
-    data[ptr++] = hash(idx * 4.19 + 29.3);
-    data[ptr++] = 0.9;
+    const idx = base3 + i;
+    data[ptr++] = hash(idx * 2.11 + 5.3) * 2.2 - 1.1;
+    data[ptr++] = hash(idx * 3.17 + 17.9) * 2.2 - 1.1;
+    data[ptr++] = hash(idx * 4.31 + 41.3);
+    data[ptr++] = 1.0;
   }
 
   return { data, count: total };
@@ -393,7 +452,7 @@ function SilverCanvas({ playing }: { playing: boolean }) {
     const fxCanvas = fxCanvasRef.current;
     if (!glCanvas || !fxCanvas) return;
 
-    const gl = glCanvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "high-performance" });
+    const gl = glCanvas.getContext("webgl", { alpha: true, premultipliedAlpha: false, antialias: false, powerPreference: "high-performance" });
     const fx = fxCanvas.getContext("2d");
     if (!fx) return;
 
@@ -401,7 +460,6 @@ function SilverCanvas({ playing }: { playing: boolean }) {
     let buf: WebGLBuffer | null = null;
     let particleCount = 0;
     let uTime: WebGLUniformLocation | null = null;
-    let uAspect: WebGLUniformLocation | null = null;
     let uDpr: WebGLUniformLocation | null = null;
     let uMouse: WebGLUniformLocation | null = null;
     let uIntensity: WebGLUniformLocation | null = null;
@@ -409,19 +467,19 @@ function SilverCanvas({ playing }: { playing: boolean }) {
     if (gl) {
       program = createShaderProgram(gl);
       if (program) {
-        const geom = buildParticleGeometry(62, 30, 820);
+        // 12,000 dense 3D flowing micro-particles (5,600 hero wave + 4,200 counter wave + 2,200 floating sparks)
+        const geom = buildParticleRibbonGeometry(140, 40, 120, 35, 2200);
         particleCount = geom.count;
         buf = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, buf);
         gl.bufferData(gl.ARRAY_BUFFER, geom.data, gl.STATIC_DRAW);
-        const aGrid = gl.getAttribLocation(program, "a_grid");
-        const aRand = gl.getAttribLocation(program, "a_rand");
-        gl.enableVertexAttribArray(aGrid);
-        gl.vertexAttribPointer(aGrid, 2, gl.FLOAT, false, 16, 0);
-        gl.enableVertexAttribArray(aRand);
-        gl.vertexAttribPointer(aRand, 2, gl.FLOAT, false, 16, 8);
+        const aUv = gl.getAttribLocation(program, "a_uv");
+        const aMeta = gl.getAttribLocation(program, "a_meta");
+        gl.enableVertexAttribArray(aUv);
+        gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 0);
+        gl.enableVertexAttribArray(aMeta);
+        gl.vertexAttribPointer(aMeta, 2, gl.FLOAT, false, 16, 8);
         uTime = gl.getUniformLocation(program, "u_time");
-        uAspect = gl.getUniformLocation(program, "u_aspect");
         uDpr = gl.getUniformLocation(program, "u_dpr");
         uMouse = gl.getUniformLocation(program, "u_mouse");
         uIntensity = gl.getUniformLocation(program, "u_intensity");
@@ -430,7 +488,7 @@ function SilverCanvas({ playing }: { playing: boolean }) {
       }
     }
 
-    const { sin, cos, PI, abs, max, min, hypot } = Math;
+    const { sin, cos, PI, abs, max, min } = Math;
     let W = 0;
     let H = 0;
     let dprNow = 1;
@@ -448,51 +506,59 @@ function SilverCanvas({ playing }: { playing: boolean }) {
     };
     window.addEventListener("pointermove", onPointerMove, { passive: true });
 
-    // Foreground constellation network nodes (crisp floating particles + ultra-fine energy links)
-    const nodes = Array.from({ length: 58 }, (_, idx) => {
-      const s1 = abs(sin(idx * 127.1 + 311.7) * 43758.5453) % 1;
-      const s2 = abs(sin(idx * 269.5 + 183.3) * 43758.5453) % 1;
-      const s3 = abs(sin(idx * 419.2 + 97.1) * 43758.5453) % 1;
-      const gold = idx % 7 === 0;
-      return {
-        x: s1,
-        y: s2,
-        vx: (s3 - 0.5) * 0.015,
-        vy: (s1 - 0.5) * 0.012 - 0.004,
-        r: 1.0 + s3 * 1.7,
-        phase: s2 * PI * 2,
-        gold,
-      };
-    });
-
-    const drawFallbackParticles = (time: number) => {
-      const bg = fx.createLinearGradient(0, 0, 0, H);
+    // Subtle atmospheric ambient glow behind the diagonal particle streams + 2D fallback wave if WebGL absent
+    const drawAtmosphere = (time: number, fallback: boolean) => {
+      fx.globalCompositeOperation = "source-over";
+      const bg = fx.createLinearGradient(0, 0, W, H);
       bg.addColorStop(0, "#04060e");
-      bg.addColorStop(0.5, "#060916");
-      bg.addColorStop(1, "#04050c");
+      bg.addColorStop(0.5, "#070b18");
+      bg.addColorStop(1, "#04060d");
       fx.fillStyle = bg;
       fx.fillRect(0, 0, W, H);
 
+      const glows: [number, number, number, string, number][] = [
+        [0.18 + sin(time * 0.25) * 0.04, 0.72, 0.48, "24,96,178", 0.24],
+        [0.78 - cos(time * 0.22) * 0.04, 0.26, 0.46, "196,138,54", 0.18],
+        [0.24 + cos(time * 0.2) * 0.03, 0.24, 0.42, "32,84,158", 0.18],
+        [0.76 - sin(time * 0.24) * 0.03, 0.76, 0.44, "24,132,108", 0.16],
+      ];
       fx.save();
       fx.globalCompositeOperation = "lighter";
-      const cols = 38;
-      const rows = 18;
-      for (let r = 0; r < rows; r++) {
-        const gz = r / (rows - 1);
-        const persp = 1.5 / (0.8 + gz * 3.2);
-        for (let c = 0; c < cols; c++) {
-          const gx = (c / (cols - 1)) * 2 - 1;
-          const x = gx * 2.2;
-          const z = 0.8 + gz * 3.2;
-          const wave = sin(x * 1.5 + z * 1.2 - time * 0.6) * 0.22 + cos(x * 2.2 - z * 1.5 + time * 0.45) * 0.12;
-          const px = W * 0.5 + x * persp * W * 0.32;
-          const py = H * 0.74 - (wave - gz * 0.25) * persp * H * 0.48;
-          const rad = max(1, (2.6 - gz * 1.4) * persp * dprNow);
-          const alpha = max(0, min(0.75, (1 - gz * 0.78) * (0.35 + wave * 1.1)));
-          fx.fillStyle = `rgba(170,210,255,${alpha.toFixed(3)})`;
-          fx.beginPath();
-          fx.arc(px, py, rad, 0, PI * 2);
-          fx.fill();
+      for (const [gx, gy, gr, rgb, a] of glows) {
+        const rad = max(W, H) * gr;
+        const g = fx.createRadialGradient(W * gx, H * gy, 0, W * gx, H * gy, rad);
+        g.addColorStop(0, `rgba(${rgb},${a})`);
+        g.addColorStop(1, `rgba(${rgb},0)`);
+        fx.fillStyle = g;
+        fx.fillRect(0, 0, W, H);
+      }
+
+      if (fallback) {
+        const uSteps = 72;
+        const vSteps = 22;
+        for (let stream = 0; stream < 2; stream++) {
+          for (let i = 0; i < uSteps; i++) {
+            const u = (i / (uSteps - 1)) * 2 - 1;
+            const spineY = stream === 0
+              ? u * 0.38 + sin(u * 2.35 - time * 0.62) * 0.17
+              : -u * 0.34 + cos(u * 2.1 + time * 0.52) * 0.18;
+            const twist = stream === 0 ? u * 2.15 + time * 0.42 : -u * 1.95 + time * 0.35 + 1.35;
+            for (let j = 0; j < vSteps; j++) {
+              const v = (j / (vSteps - 1)) * 2 - 1;
+              const yOff = v * 0.36 * cos(twist);
+              const px = (0.5 + u * 0.54) * W;
+              const py = (0.5 - (spineY + yOff) * 0.48) * H;
+              const sheen = 1 - abs(cos(twist));
+              const alpha = (0.28 + 0.55 * sheen) * (1 - abs(v) ** 2.2);
+              const rad = max(1, (1.5 + 1.8 * sheen) * dprNow);
+              fx.fillStyle = stream === 0
+                ? (u > 0.1 ? `rgba(255,208,128,${alpha.toFixed(3)})` : `rgba(110,206,255,${alpha.toFixed(3)})`)
+                : `rgba(88,218,186,${(alpha * 0.8).toFixed(3)})`;
+              fx.beginPath();
+              fx.arc(px, py, rad, 0, PI * 2);
+              fx.fill();
+            }
+          }
         }
       }
       fx.restore();
@@ -502,67 +568,20 @@ function SilverCanvas({ playing }: { playing: boolean }) {
       mouseSmooth.x += (mouseTarget.x - mouseSmooth.x) * 0.05;
       mouseSmooth.y += (mouseTarget.y - mouseSmooth.y) * 0.05;
 
+      const hasWebGl = Boolean(gl && program && particleCount > 0);
+      drawAtmosphere(time, !hasWebGl);
+
       if (gl && program && particleCount > 0) {
         gl.viewport(0, 0, W, H);
-        gl.clearColor(0.015, 0.020, 0.046, 1.0);
+        gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.useProgram(program);
         gl.uniform1f(uTime, time);
-        gl.uniform1f(uAspect, W / max(1, H));
         gl.uniform1f(uDpr, dprNow);
         gl.uniform2f(uMouse, mouseSmooth.x, mouseSmooth.y);
-        gl.uniform1f(uIntensity, 1.08);
+        gl.uniform1f(uIntensity, 0.96);
         gl.drawArrays(gl.POINTS, 0, particleCount);
-        fx.clearRect(0, 0, W, H);
-      } else {
-        drawFallbackParticles(time);
       }
-
-      // Crisp constellation particles & ultra-fine connecting filaments
-      const maxLink = min(W, H) * 0.17;
-      const pts: Array<{ x: number; y: number; r: number; tw: number; gold: boolean }> = [];
-      for (const n of nodes) {
-        const nx = ((n.x + time * n.vx + mouseSmooth.x * 0.018) % 1 + 1) % 1;
-        const ny = ((n.y + time * n.vy - mouseSmooth.y * 0.015) % 1 + 1) % 1;
-        const tw = 0.42 + 0.58 * (0.5 + 0.5 * sin(time * 1.9 + n.phase));
-        pts.push({ x: nx * W, y: ny * H, r: n.r * dprNow, tw, gold: n.gold });
-      }
-
-      fx.save();
-      fx.globalCompositeOperation = "lighter";
-      fx.lineWidth = max(0.6, 0.65 * dprNow);
-
-      for (let i = 0; i < pts.length; i++) {
-        const a = pts[i];
-        for (let j = i + 1; j < pts.length; j++) {
-          const b = pts[j];
-          const dist = hypot(a.x - b.x, a.y - b.y);
-          if (dist >= maxLink) continue;
-          const fade = (1 - dist / maxLink) ** 1.7;
-          const lineAlpha = fade * 0.24 * min(a.tw, b.tw);
-          fx.strokeStyle = a.gold || b.gold
-            ? `rgba(255,212,142,${(lineAlpha * 0.85).toFixed(3)})`
-            : `rgba(154,198,255,${lineAlpha.toFixed(3)})`;
-          fx.beginPath();
-          fx.moveTo(a.x, a.y);
-          fx.lineTo(b.x, b.y);
-          fx.stroke();
-        }
-      }
-
-      for (const p of pts) {
-        const glowR = p.r * 3.8;
-        const g = fx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glowR);
-        const rgb = p.gold ? "255,214,142" : "180,218,255";
-        g.addColorStop(0, `rgba(255,255,255,${(0.88 * p.tw).toFixed(3)})`);
-        g.addColorStop(0.3, `rgba(${rgb},${(0.45 * p.tw).toFixed(3)})`);
-        g.addColorStop(1, `rgba(${rgb},0)`);
-        fx.fillStyle = g;
-        fx.beginPath();
-        fx.arc(p.x, p.y, glowR, 0, PI * 2);
-        fx.fill();
-      }
-      fx.restore();
     };
 
     const tick = (now: number) => {
@@ -628,8 +647,8 @@ function SilverCanvas({ playing }: { playing: boolean }) {
 
   return (
     <>
-      <canvas ref={glCanvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" />
       <canvas ref={fxCanvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" />
+      <canvas ref={glCanvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" />
     </>
   );
 }
@@ -2912,16 +2931,19 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     : active.nextBuybackAt > 0
       ? Math.max(0, active.nextBuybackAt - chainNowSec)
       : 0;
+  const buybackProgressExact = !buybackScheduled
+    ? 0
+    : buybackRemainingSec === 0
+      ? 100
+      : Math.max(0, Math.min(100, Math.round(((buybackInterval - Math.min(buybackInterval, buybackRemainingSec)) / buybackInterval) * 100)));
   const buybackProgressPct = !buybackScheduled
     ? 0
     : buybackRemainingSec === 0
       ? 100
-      : Math.max(4, Math.min(100, ((buybackInterval - Math.min(buybackInterval, buybackRemainingSec)) / buybackInterval) * 100));
+      : Math.max(4, buybackProgressExact);
   const buybackCountdownLabel = !buybackScheduled
     ? t("vault.unscheduled")
-    : buybackRemainingSec > 0
-      ? formatCountdown(buybackRemainingSec)
-      : t("vault.due");
+    : `${buybackProgressExact}%`;
 
   // Three quote budgets and one project-token inventory. Referral quote is pending conversion.
   const poolItems: Array<{
@@ -3305,16 +3327,13 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                     className={`h-2 w-2 shrink-0 rounded-full ${buybackScheduled ? "bg-[#9eb8ff] shadow-[0_0_10px_#8eaaff]" : "bg-[#7f8ba8]"}`}
                   />
                   <span className="whitespace-nowrap">{t("panel.countdown")}</span>
-                  <span className="rounded-md border border-[#b6c7ff]/25 bg-[#b6c7ff]/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-[#c8d6ff]">
-                    {t("labels.seconds", undefined, { sec: active.config.buyIntervalSeconds })}
-                  </span>
                 </div>
                 <div
                   role="progressbar"
                   aria-label={t("panel.countdown")}
                   aria-valuemin={0}
                   aria-valuemax={100}
-                  aria-valuenow={Math.round(buybackProgressPct)}
+                  aria-valuenow={buybackProgressExact}
                   className="relative h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-white/[0.12] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)]"
                 >
                   <div
@@ -3322,20 +3341,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                     style={{ width: `${buybackProgressPct}%` }}
                   />
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs tabular-nums sm:justify-end">
+                <div className="flex shrink-0 items-center justify-end text-xs tabular-nums">
                   <strong className={`whitespace-nowrap font-semibold ${buybackScheduled ? vaultInk.buyback : vaultInk.label}`}>
                     {buybackCountdownLabel}
                   </strong>
-                  {stats.previewBuySpend > 0n ? (
-                    <span
-                      title={`${quoteText(stats.previewBuySpend)} ${active.quoteSymbol}`}
-                      className="whitespace-nowrap text-[#b3bfd9]"
-                    >
-                      {t("vault.nextSpend")}{" "}
-                      <strong className="font-semibold text-white">≈ {quoteCompact(stats.previewBuySpend)}</strong>{" "}
-                      <span>{active.quoteSymbol}</span>
-                    </span>
-                  ) : null}
                 </div>
               </div>
             ) : null}

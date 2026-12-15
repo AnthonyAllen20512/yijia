@@ -228,115 +228,247 @@ function SilverCanvas({ playing }: { playing: boolean }) {
     const glow = bloom.getContext("2d");
     if (!ctx || !ink || !glow) return;
 
-    const { sin, cos, pow, PI, hypot } = Math;
-    const N = 180;
+    const { sin, cos, pow, PI, abs, max, min } = Math;
     let W = 0;
     let H = 0;
-    let ratio = 1;
     let visible = true;
     let disposed = false;
     let frame = 0;
     let last: number | undefined;
 
-    const aura = (x: number, y: number, w: number, h: number, rgb: string, alpha: number) => {
+    // Deterministic luxury bokeh motes (ice-cyan, champagne-gold, pearl-violet)
+    const motes = Array.from({ length: 48 }, (_, idx) => {
+      const s1 = abs(sin(idx * 127.1 + 311.7) * 43758.5453) % 1;
+      const s2 = abs(sin(idx * 269.5 + 183.3) * 43758.5453) % 1;
+      const s3 = abs(sin(idx * 419.2 + 97.1) * 43758.5453) % 1;
+      const tone = idx % 5 === 0 ? "255,214,145" : idx % 3 === 0 ? "134,212,255" : "212,202,255";
+      return {
+        x: s1,
+        y: s2,
+        r: 0.7 + s3 * 1.9,
+        vx: (s3 - 0.5) * 0.008,
+        vy: -0.004 - s1 * 0.007,
+        phase: s2 * PI * 2,
+        speed: 0.8 + s3 * 1.4,
+        tone,
+      };
+    });
+
+    const aura = (x: number, y: number, rx: number, ry: number, rgb: string, alpha: number) => {
       ctx.save();
       ctx.translate(W * x, H * y);
-      ctx.scale(w * W, h * H);
+      ctx.scale(rx * W, ry * H);
       const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-      g.addColorStop(0, "rgba(" + rgb + "," + alpha + ")");
-      g.addColorStop(1, "rgba(" + rgb + ",0)");
+      g.addColorStop(0, `rgba(${rgb},${alpha})`);
+      g.addColorStop(0.55, `rgba(${rgb},${alpha * 0.34})`);
+      g.addColorStop(1, `rgba(${rgb},0)`);
       ctx.fillStyle = g;
       ctx.fillRect(-1, -1, 2, 2);
       ctx.restore();
     };
 
-    const ribbon = (time: number, layer: number, count: number, strength: number) => {
-      const t = time * .52 + layer * 2.7;
-      const top = layer === 1;
-      const spine = [];
-      for (let i = 0; i <= N; i++) {
-        const u = i / N, k = 1 - u;
-        const x = top ? -.28 + 1.5 * u : -.22 + 1.58 * u - .11 * sin(PI * u);
-        const a = sin(t * 1.17 - u * 6), b = cos(t * .81 - u * 4);
-        const y = top ?
-          -.08 + 1.9 * k * k * u - .72 * k * u * u - .41 * u * u * u + .058 * a + .03 * b :
-          1.19 * k * k * k + .35 * 3 * k * k * u + 2.01 * 3 * k * u * u - 1.42 * u * u * u + .085 * a + .06 * b + (layer === 2 ? .14 : 0);
-        const width = top ? .23 + .1 * cos(4 * u - t * .6) : .295 + .1 * sin(6.6 * u + t * .5);
-        const spin = top ? u * 8.6 + .1 + .55 * a : 10.1 * u - 1.11 + .42 * a + .22 * b;
-        spine.push({ x, y, width, spin, u, nx: 0, ny: 0 });
-      }
-      for (let i = 0; i <= N; i++) {
-        const prev = spine[Math.max(0, i - 1)], next = spine[Math.min(N, i + 1)];
-        const dx = (next.x - prev.x) * ratio, dy = next.y - prev.y;
-        const l = hypot(dx, dy);
-        spine[i].nx = -dy / l;
-        spine[i].ny = dx / l;
-      }
-      for (let j = 0; j < count; j++) {
-        const f = j / (count - 1), v = f * 2 - 1;
-        const rand = (sin(j * 118.17) * 4293.3) % 1;
-        const glint = pow(.5 + .5 * cos(v * 5.2 + t * 2.4), 16);
-        const power = strength * (.82 + .14 * rand + .21 * glint) * (.5 + .5 * sin(f * PI) ** .4);
-        const g = ink.createLinearGradient(0, 0, W, 0);
-        for (let m = 0; m <= 16; m++) {
-          const p = m / 16;
-          const band = cos(10.3 * p - t * 1.7 + v * 1.9 + sin(v * 3.1 + 2 * p) + layer);
-          const sh = pow(.5 + .5 * band, 8);
-          const flash = pow(.5 + .5 * cos(17 * p - t * 2.3 + 2 * v + sin(v * 3 + t * .6)), 16);
-          const base = .16 + .18 * (.5 + .5 * cos(6 * p - 3 * v + t)) + .48 * sh + .16 * flash;
-          const hi = Math.min(1, sh + .75 * flash + glint * .2);
-          const r = Math.round(150 + 105 * hi), green = Math.round(138 + 117 * hi);
-          g.addColorStop(p, "rgba(" + r + "," + green + ",255," + Math.min(1, base * power) + ")");
-        }
-        ink.strokeStyle = g;
-        ink.lineWidth = (.88 + .12 * rand + (j % 17 === 2 ? .38 : 0)) * Math.max(.88, H / 1120);
+    // Smooth 3D perspective silk-topography wave sheet (slope-lit specular crests, zero tangled knots)
+    const drawWaveSheet = (
+      time: number,
+      opts: {
+        lines: number;
+        steps: number;
+        baseY: number;
+        spreadY: number;
+        tilt: number;
+        amp: number;
+        freq: number;
+        speed: number;
+        phaseOffset: number;
+        palette: [string, string, string];
+        opacity: number;
+      },
+    ) => {
+      const { lines, steps, baseY, spreadY, tilt, amp, freq, speed, phaseOffset, palette, opacity } = opts;
+      const t = time * speed + phaseOffset;
+      const lineBaseW = max(0.75, H / 1180);
+
+      for (let j = 0; j < lines; j++) {
+        const v = j / (lines - 1); // 0 (back) -> 1 (front)
+        const depth = 0.62 + 0.58 * v; // perspective scale
+        const edgeFade = sin(v * PI) ** 0.55;
+        const crestPulse = 0.5 + 0.5 * sin(v * 5.2 - t * 1.15);
+        const shimmer = pow(0.5 + 0.5 * cos(v * 9.5 + t * 1.65), 6);
+        const alpha = opacity * edgeFade * (0.28 + 0.52 * v + 0.42 * shimmer) * (0.72 + 0.28 * crestPulse);
+
+        const grad = ink.createLinearGradient(0, 0, W, 0);
+        grad.addColorStop(0, `rgba(${palette[0]},${(alpha * 0.15).toFixed(4)})`);
+        grad.addColorStop(0.24, `rgba(${palette[0]},${(alpha * 0.85).toFixed(4)})`);
+        grad.addColorStop(0.56, `rgba(${palette[1]},${min(1, alpha * 1.12).toFixed(4)})`);
+        grad.addColorStop(0.84, `rgba(${palette[2]},${(alpha * 0.92).toFixed(4)})`);
+        grad.addColorStop(1, `rgba(${palette[2]},${(alpha * 0.12).toFixed(4)})`);
+
+        ink.strokeStyle = grad;
+        ink.lineWidth = lineBaseW * (0.55 + 0.82 * v + shimmer * 0.55);
         ink.beginPath();
-        for (let i = 0; i <= N; i++) {
-          const c = spine[i], u = c.u;
-          const theta = c.spin + v * .78 + .12 * sin(2.5 * v + 6 * u - t);
-          const lateral = c.width * (v * cos(theta) + .11 * sin(v * 4 + 7 * u - t) + .025 * v * sin(7 * v - t));
-          const depth = c.width * v * sin(theta);
-          const persp = 1 / (1 - .36 * depth);
-          const x = (c.x - .5 + c.nx * lateral / ratio) * persp + .5, y = (c.y - .5 + c.ny * lateral) * persp + .5;
-          ink.lineTo(W * x, H * y);
+
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const xNorm = -0.06 + 1.12 * u;
+          const w1 = sin(u * freq * PI + t * 0.88 + v * 2.55) * amp;
+          const w2 = cos(u * (freq * 1.65) * PI - t * 0.64 + v * 3.8) * (amp * 0.44);
+          const w3 = sin(u * 2.1 * PI + t * 0.36 - v * 1.7) * (amp * 0.52);
+          const arch = -sin(u * PI) * (0.045 + 0.03 * v);
+          const yNorm =
+            baseY +
+            (v - 0.5) * spreadY * depth +
+            (u - 0.5) * tilt +
+            (w1 + w2 + w3) * (0.52 + 0.65 * v) +
+            arch;
+          const px = xNorm * W;
+          const py = yNorm * H;
+          if (i === 0) ink.moveTo(px, py);
+          else ink.lineTo(px, py);
         }
         ink.stroke();
       }
     };
 
+    // Delicate astronomical vault arc with travelling optical pulse
+    const drawOrbitalArc = (
+      time: number,
+      cx: number,
+      cy: number,
+      rx: number,
+      ry: number,
+      rot: number,
+      rgb: string,
+      pulseRgb: string,
+      speed: number,
+      phase: number,
+    ) => {
+      ink.save();
+      ink.translate(W * cx, H * cy);
+      ink.rotate(rot);
+      const R = Math.min(W, H);
+      const ax = rx * R;
+      const ay = ry * R;
+
+      ink.strokeStyle = `rgba(${rgb},0.11)`;
+      ink.lineWidth = max(0.8, H / 1200);
+      ink.beginPath();
+      ink.ellipse(0, 0, ax, ay, 0, 0, PI * 2);
+      ink.stroke();
+
+      // Travelling luminous comet segment along the orbit
+      const head = (time * speed + phase) % (PI * 2);
+      const tailLen = 0.95;
+      const segs = 28;
+      for (let s = 0; s < segs; s++) {
+        const f0 = s / segs;
+        const f1 = (s + 1) / segs;
+        const a0 = head - tailLen * (1 - f0);
+        const a1 = head - tailLen * (1 - f1);
+        const power = pow(f1, 2.4);
+        ink.strokeStyle = `rgba(${pulseRgb},${(0.62 * power).toFixed(4)})`;
+        ink.lineWidth = max(1, H / 900) * (0.4 + 1.5 * power);
+        ink.beginPath();
+        ink.moveTo(cos(a0) * ax, sin(a0) * ay);
+        ink.lineTo(cos(a1) * ax, sin(a1) * ay);
+        ink.stroke();
+      }
+      ink.restore();
+    };
+
     const draw = (time: number) => {
+      const driftX = sin(time * 0.22) * 0.04;
+      const driftY = cos(time * 0.18) * 0.03;
+
       ctx.globalCompositeOperation = "source-over";
-      ctx.fillStyle = "#06050c";
+      const bg = ctx.createLinearGradient(0, 0, W, H);
+      bg.addColorStop(0, "#04060f");
+      bg.addColorStop(0.5, "#070a18");
+      bg.addColorStop(1, "#050712");
+      ctx.fillStyle = bg;
       ctx.fillRect(0, 0, W, H);
-      aura(.05, .12, .63, .54, "66,47,105", .43);
-      aura(.75, .91, .58, .64, "51,34,87", .47);
-      aura(.99, .16, .48, .9, "60,51,106", .24);
+
+      // Deep volumetric aurora atmosphere (sapphire, ice-teal, subtle champagne gold)
+      aura(0.14 + driftX, 0.16 + driftY, 0.56, 0.48, "34,68,142", 0.34);
+      aura(0.84 - driftX, 0.22 - driftY, 0.5, 0.46, "46,98,146", 0.26);
+      aura(0.76 + driftY, 0.84 - driftX, 0.54, 0.46, "138,94,42", 0.22);
+      aura(0.18 - driftY, 0.86 + driftX, 0.48, 0.44, "68,46,128", 0.24);
+
       ink.clearRect(0, 0, W, H);
       ink.globalCompositeOperation = "lighter";
-      ribbon(time, 1, 86, .52);
-      ribbon(time, 2, 57, .23);
-      ribbon(time, 0, 147, .89);
+
+      // Back horizon silk wave (cool sapphire -> ice cyan -> mist violet)
+      drawWaveSheet(time, {
+        lines: 26,
+        steps: 96,
+        baseY: 0.24,
+        spreadY: 0.3,
+        tilt: -0.14,
+        amp: 0.048,
+        freq: 2.35,
+        speed: 0.42,
+        phaseOffset: 0.6,
+        palette: ["82,138,255", "134,212,255", "196,170,255"],
+        opacity: 0.26,
+      });
+
+      // Front liquid-metal silk wave (ice cyan -> pearl silver -> champagne gold)
+      drawWaveSheet(time, {
+        lines: 34,
+        steps: 108,
+        baseY: 0.78,
+        spreadY: 0.34,
+        tilt: 0.16,
+        amp: 0.062,
+        freq: 2.05,
+        speed: 0.38,
+        phaseOffset: 2.8,
+        palette: ["112,231,186", "168,218,255", "255,209,139"],
+        opacity: 0.34,
+      });
+
+      // Subtle architectural vault orbits
+      drawOrbitalArc(time, 0.82, 0.26, 0.54, 0.24, -0.32, "150,196,255", "180,232,255", 0.22, 0.4);
+      drawOrbitalArc(time, 0.2, 0.78, 0.58, 0.26, 0.28, "255,214,150", "255,226,174", -0.18, 2.7);
+
+      // Slow-drifting bokeh motes
+      for (const m of motes) {
+        const mx = ((m.x + time * m.vx) % 1 + 1) % 1;
+        const my = ((m.y + time * m.vy) % 1 + 1) % 1;
+        const tw = 0.32 + 0.68 * pow(0.5 + 0.5 * sin(time * m.speed + m.phase), 2);
+        const rad = m.r * max(0.85, H / 960);
+        const px = mx * W;
+        const py = my * H;
+        const g = ink.createRadialGradient(px, py, 0, px, py, rad * 3.2);
+        g.addColorStop(0, `rgba(${m.tone},${(0.75 * tw).toFixed(3)})`);
+        g.addColorStop(0.4, `rgba(${m.tone},${(0.24 * tw).toFixed(3)})`);
+        g.addColorStop(1, `rgba(${m.tone},0)`);
+        ink.fillStyle = g;
+        ink.beginPath();
+        ink.arc(px, py, rad * 3.2, 0, PI * 2);
+        ink.fill();
+      }
+
+      // Soft volumetric optical bloom
       ctx.globalCompositeOperation = "lighter";
       glow.clearRect(0, 0, bloom.width, bloom.height);
       glow.drawImage(veil, 0, 0, bloom.width, bloom.height);
-      ctx.globalAlpha = .32;
-      ctx.drawImage(bloom, 0, 0, W, H);
-      glow.filter = "blur(" + Math.max(.7, H * .0036) + "px)";
+      glow.filter = `blur(${max(1.2, H * 0.0055)}px)`;
       glow.globalCompositeOperation = "copy";
       glow.drawImage(bloom, 0, 0);
       glow.globalCompositeOperation = "source-over";
       glow.filter = "none";
-      ctx.globalAlpha = .68;
+
+      ctx.globalAlpha = 0.56;
       ctx.drawImage(bloom, 0, 0, W, H);
-      ctx.globalAlpha = 1;
-      ctx.filter = "none";
+      ctx.globalAlpha = 0.92;
       ctx.drawImage(veil, 0, 0);
+      ctx.globalAlpha = 1;
     };
 
     const tick = (now: number) => {
       if (disposed || !playing || !visible || !W || !H) return;
-      if (last === undefined || now - last >= 31) {
-        if (last !== undefined) elapsed.current += Math.min(0.1, (now - last) / 1000);
+      if (last === undefined || now - last >= 33) {
+        if (last !== undefined) elapsed.current += min(0.1, (now - last) / 1000);
         last = now;
         draw(elapsed.current);
       }
@@ -354,10 +486,10 @@ function SilverCanvas({ playing }: { playing: boolean }) {
       if (disposed) return;
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
-      const dpr = Math.min(
+      const dpr = min(
         typeof devicePixelRatio === "number" ? devicePixelRatio || 1 : 1,
         2,
-        Math.sqrt(4.5e6 / Math.max(1, width * height)),
+        Math.sqrt(4.2e6 / max(1, width * height)),
       );
       const w = Math.round(width * dpr);
       const h = Math.round(height * dpr);
@@ -367,9 +499,8 @@ function SilverCanvas({ playing }: { playing: boolean }) {
       if (W && H) {
         canvas.width = veil.width = W;
         canvas.height = veil.height = H;
-        ratio = Math.max(0.74, W / H);
-        bloom.width = Math.ceil(W / 5);
-        bloom.height = Math.ceil(H / 5);
+        bloom.width = Math.ceil(W / 4);
+        bloom.height = Math.ceil(H / 4);
         draw(elapsed.current);
       }
       sync();

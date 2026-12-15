@@ -24,16 +24,6 @@
             "label": "Flap Official TokenLocker"
           }
         ]
-      },
-      {
-        "chainId": 56,
-        "factoryAddress": "0x03b8c424f94390265f0d3f6e18b76ab3576b075f",
-        "externalContracts": [
-          {
-            "address": "0x00f469c5fee0504457fbf85fc7b4433edcfa8bb7",
-            "label": "PremiumReader"
-          }
-        ]
       }
     ]
   },

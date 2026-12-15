@@ -18,13 +18,12 @@ import {
 import { AddressLink, Alert, StatusBadge } from "@/src/ui";
 import { oracleErrorAbi, premiumReaderAbi, premiumVaultAbi } from "./VaultABI";
 
-// These are the two fixed external contracts declared in manifest.match.bindings.
-const BSC_READER = "0x00f469c5fee0504457fbf85fc7b4433edcfa8bb7";
+// Fixed external Reader contract declared in manifest.match.bindings (BSC Testnet 97; add BSC Mainnet 56 after v6 mainnet deploy).
 const BSC_TESTNET_READER = "0x236D87f192418D4Eb9BAA50CEE339a74D5a2E586";
 
 function resolvePremiumReader(context: FlapVaultSdk["context"]) {
   const { chainId, factoryAddress, manifest } = context;
-  const expected = chainId === 56 ? BSC_READER : chainId === 97 ? BSC_TESTNET_READER : undefined;
+  const expected = chainId === 97 ? BSC_TESTNET_READER : undefined;
   if (!expected || !factoryAddress) return undefined;
   const bindings = manifest?.match?.bindings?.filter(item =>
     item.chainId === chainId && item.factoryAddress?.toLowerCase() === factoryAddress.toLowerCase());
@@ -43,15 +42,6 @@ async function readPremium<Name extends ReaderMethod>(
 ) {
   type Result = ContractFunctionReturnType<typeof premiumReaderAbi, "view", Name>;
   const reader = resolvePremiumReader(sdk.context);
-  if (reader === BSC_READER) {
-    return readerDeadline(sdk.readContract<Result>({
-      contract: "PremiumReader",
-      address: BSC_READER,
-      abi: premiumReaderAbi,
-      functionName,
-      args: [...args],
-    }));
-  }
   if (reader === BSC_TESTNET_READER) {
     return readerDeadline(sdk.readContract<Result>({
       contract: "PremiumReader",

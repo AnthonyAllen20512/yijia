@@ -135,14 +135,14 @@ function conflicts(a: WriteActionKey, b: WriteActionKey) {
 }
 
 function effectCounter(tx: PendingTxRecord, snap: VaultSnapshot): bigint {
-  if (tx.kind === "approve") return tx.action === "inject" ? snap.userQuoteAllowance : snap.userTokenAllowance;
+  if (tx.kind === "approve") return tx.action === "inject" && tx.target !== "referral" ? snap.userQuoteAllowance : snap.userTokenAllowance;
   switch (tx.action) {
     case "stake": return BigInt(snap.totalTicketCount);
     case "claimPrincipal": return snap.userPrincipalClaimed ?? 0n;
     case "claimDividends": return snap.userDividendClaimed;
     case "claimReferral": return snap.userReferralPaid;
     case "redeem": return snap.userQuotaUsed;
-    case "inject": return (tx.target === "trigger" ? snap.triggerFunded : snap.injectedTotal) ?? 0n;
+    case "inject": return (tx.target === "trigger" ? snap.triggerFunded : tx.target === "referral" ? snap.referralFunded : snap.injectedTotal) ?? 0n;
   }
 }
 
@@ -198,18 +198,6 @@ const summaryPanel = `${glassCard} bg-[#090b1c]/55 p-3 [container-type:inline-si
 const metrics = "mt-3 lg:mt-4 lg:pt-4 grid min-w-0 gap-x-2 gap-y-3 border-t border-white/[0.15] pt-3 [@container(min-width:400px)]:gap-x-4";
 const pageButton = "inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg px-1.5 text-xs font-medium text-[#edefff] transition-colors hover:bg-white/10 focus-visible:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent";
 const claimButton = "inline-flex min-h-10 max-w-[50%] shrink-0 items-center justify-center gap-1 rounded-xl border px-2.5 text-xs [@container(min-width:380px)]:text-sm font-semibold transition-colors hover:border-white/70 disabled:cursor-not-allowed disabled:border-white/15 disabled:bg-white/5 disabled:text-[#98a4bd] sm:px-4";
-
-function SilverMark() {
-  return (
-    <svg viewBox="0 0 48 46" aria-hidden="true" className="h-full w-full">
-      <path fill="#eeeaff" d="M2 9Q22 23 33 4L40 4C29 20 15 26 2 9Z" />
-      <path fill="#bbaefa" d="M1 14Q16 34 35 12L45 1C39 16 17 42 1 14Z" />
-      <path fill="#e1dcff" d="M4 23C17 35 29 24 37 15Q45 7 47 7C38 21 24 45 4 23Z" />
-      <path fill="#ffffff" d="M8 31Q21 39 36 23L46 13C36 32 21 47 8 31Z" />
-      <path fill="#ada2f4" d="M14 39Q27 41 39 27C32 40 22 46 14 39Z" />
-    </svg>
-  );
-}
 
 const SILK_VERT_SHADER = `
 attribute vec2 a_pos;
@@ -645,6 +633,7 @@ interface VaultSnapshot {
   userPrincipalClaimed?: bigint;
   injectedTotal?: bigint;
   triggerFunded?: bigint;
+  referralFunded?: bigint;
   userDividendClaimed: bigint;
   userReferralPending: bigint;
   userReferralPaid: bigint;
@@ -1726,6 +1715,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           injectedTotal: globalRaw.revenue.injectedFloor + globalRaw.revenue.injectedDividend +
             globalRaw.revenue.injectedBuyback,
           triggerFunded: globalRaw.refill.triggerBnbFunded,
+          referralFunded: globalRaw.revenue.referralTokensFunded,
           userDividendClaimed,
           userReferralPending,
           userReferralPaid,
@@ -1943,18 +1933,20 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   useEffect(() => {
     const allowed: InjectTargetKey[] = ["floor", "dividend"];
     if (buybackEnabled) allowed.push("buyback");
+    if (referralEnabled) allowed.push("referral");
     if (buybackEnabled && !isNativeQuote) allowed.push("trigger");
     if (!allowed.includes(injectTarget)) {
       setInjectTarget("floor");
       setInjectInput("");
     }
-  }, [buybackEnabled, injectTarget, isNativeQuote]);
+  }, [buybackEnabled, injectTarget, isNativeQuote, referralEnabled]);
 
+  const injectDecimals = injectTarget === "trigger" ? 18 : injectTarget === "referral" ? tokenDecimals : active.quoteDecimals;
   const parsedStakeAmount = useMemo(() => safeParseUnits(stakeInput, tokenDecimals), [stakeInput, tokenDecimals]);
   const parsedRedeemAmount = useMemo(() => safeParseUnits(redeemInput, tokenDecimals), [redeemInput, tokenDecimals]);
   const parsedInjectAmount = useMemo(
-    () => safeParseUnits(injectInput, injectTarget === "trigger" ? 18 : active.quoteDecimals),
-    [injectInput, injectTarget, active.quoteDecimals],
+    () => safeParseUnits(injectInput, injectDecimals),
+    [injectInput, injectDecimals],
   );
 
   const totalUnclaimedPrincipal = active.activeUnclaimedTotal;
@@ -1997,7 +1989,13 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const cooldownRemainingSec = Math.max(0, active.userNextRedeemAt - (nowSec + active.readerTimeOffset));
 
   const injectWalletBalance =
-    injectTarget === "trigger" || isNativeQuote ? active.userNativeBalance : active.userQuoteBalance;
+    injectTarget === "trigger"
+      ? active.userNativeBalance
+      : injectTarget === "referral"
+        ? active.userTokenBalance
+        : isNativeQuote
+          ? active.userNativeBalance
+          : active.userQuoteBalance;
 
   const stakeNeedsApproval =
     !usingPreviewData && hasRealSnapshot && parsedStakeAmount > 0n && active.userTokenAllowance < parsedStakeAmount;
@@ -2006,10 +2004,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const injectNeedsApproval =
     !usingPreviewData &&
     hasRealSnapshot &&
-    !isNativeQuote &&
-    injectTarget !== "trigger" &&
     parsedInjectAmount > 0n &&
-    active.userQuoteAllowance < parsedInjectAmount;
+    (injectTarget === "referral"
+      ? active.userTokenAllowance < parsedInjectAmount
+      : !isNativeQuote && injectTarget !== "trigger" && active.userQuoteAllowance < parsedInjectAmount);
 
   // Per-entry pre-flight validation messages (prevents clickable dead-end buttons)
   const stakeBlockError = useMemo(() => {
@@ -2166,17 +2164,16 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
   const setInjectByPercent = useCallback(
     (pct: number) => {
-      const isNativeInject = injectTarget === "trigger" || isNativeQuote;
-      const dec = injectTarget === "trigger" ? 18 : active.quoteDecimals;
+      const isNativeInject = injectTarget === "trigger" || (injectTarget !== "referral" && isNativeQuote);
       let value = (injectWalletBalance * BigInt(pct)) / 100n;
       // Reserve small gas headroom when user clicks MAX (100%) on native BNB top-ups
       if (isNativeInject && pct === 100) {
         const gasBuffer = 5_000_000_000_000_000n; // 0.005 BNB
         value = value > gasBuffer ? value - gasBuffer : 0n;
       }
-      setInjectInput(formatUnits(value, dec));
+      setInjectInput(formatUnits(value, injectDecimals));
     },
-    [active.quoteDecimals, injectTarget, injectWalletBalance, isNativeQuote],
+    [injectDecimals, injectTarget, injectWalletBalance, isNativeQuote],
   );
 
   const reportActionError = useCallback(
@@ -2376,8 +2373,13 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         if (action === "redeem") return snap.isPremiumEnabled && snap.floorBudget > 0n &&
           snap.userQuotaAvailable >= parsedRedeemAmount && snap.userTokenBalance >= redeemWalletNeeded &&
           (!useUnclaimedFirst || snap.activeUnclaimedTotal >= totalUnclaimedPrincipal);
-        if (action === "inject") return (injectTarget === "trigger" || isNativeQuote
-          ? snap.userNativeBalance : snap.userQuoteBalance) >= parsedInjectAmount &&
+        if (action === "inject") return (injectTarget === "trigger"
+          ? snap.userNativeBalance
+          : injectTarget === "referral"
+            ? snap.userTokenBalance
+            : isNativeQuote
+              ? snap.userNativeBalance
+              : snap.userQuoteBalance) >= parsedInjectAmount &&
           (injectTarget !== "referral" || snap.config.referralFundBps > 0) &&
           (!["buyback", "trigger"].includes(injectTarget) || snap.config.buybackFundBps > 0);
         if (action === "claimReferral") return snap.userReferralPending > 0n &&
@@ -2398,7 +2400,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       }
       if (!validate(latest) || (action === "stake" && latest.userTokenAllowance < parsedStakeAmount) ||
           (action === "redeem" && latest.userTokenAllowance < redeemWalletNeeded) ||
-          (action === "inject" && !isNativeQuote && injectTarget !== "trigger" && latest.userQuoteAllowance < parsedInjectAmount)) {
+          (action === "inject" && injectTarget === "referral" && latest.userTokenAllowance < parsedInjectAmount) ||
+          (action === "inject" && injectTarget !== "referral" && !isNativeQuote && injectTarget !== "trigger" && latest.userQuoteAllowance < parsedInjectAmount)) {
         throw new Error("PREMIUM_REVIEW");
       }
       setBusyKind("action");
@@ -2673,18 +2676,31 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       initialSnapshot: active,
       successMessageKey: "messages.injectSuccess",
       approval: injectNeedsApproval
-        ? {
-            amount: parsedInjectAmount,
-            simulate: () =>
-              live.current.sdk.simulateContract({
-                contract: "token",
-                address: quoteTokenAddress,
-                abi: erc20Abi,
-                functionName: "approve",
-                args: [context.vaultAddress, parsedInjectAmount],
-              }),
-            isSynced: (snap) => snap.userQuoteAllowance >= parsedInjectAmount,
-          }
+        ? injectTarget === "referral"
+          ? {
+              amount: parsedInjectAmount,
+              simulate: () =>
+                live.current.sdk.simulateContract({
+                  contract: "token",
+                  address: context.tokenAddress,
+                  abi: erc20Abi,
+                  functionName: "approve",
+                  args: [context.vaultAddress, parsedInjectAmount],
+                }),
+              isSynced: (snap) => snap.userTokenAllowance >= parsedInjectAmount,
+            }
+          : {
+              amount: parsedInjectAmount,
+              simulate: () =>
+                live.current.sdk.simulateContract({
+                  contract: "token",
+                  address: quoteTokenAddress,
+                  abi: erc20Abi,
+                  functionName: "approve",
+                  args: [context.vaultAddress, parsedInjectAmount],
+                }),
+              isSynced: (snap) => snap.userQuoteAllowance >= parsedInjectAmount,
+            }
         : undefined,
       simulate: () =>
         injectTarget === "trigger"
@@ -2696,14 +2712,22 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
               args: [],
               value: parsedInjectAmount,
             })
-          : live.current.sdk.simulateContract({
-              contract: "vault",
-              address: context.vaultAddress,
-              abi: premiumVaultAbi,
-              functionName: "injectQuote",
-              args: [targetCode, parsedInjectAmount],
-              value: isNativeQuote ? parsedInjectAmount : 0n,
-            }),
+          : injectTarget === "referral"
+            ? live.current.sdk.simulateContract({
+                contract: "vault",
+                address: context.vaultAddress,
+                abi: premiumVaultAbi,
+                functionName: "fundReferral",
+                args: [parsedInjectAmount],
+              })
+            : live.current.sdk.simulateContract({
+                contract: "vault",
+                address: context.vaultAddress,
+                abi: premiumVaultAbi,
+                functionName: "injectQuote",
+                args: [targetCode, parsedInjectAmount],
+                value: isNativeQuote ? parsedInjectAmount : 0n,
+              }),
       onConfirmedReset: () => setInjectInput(""),
     });
   }
@@ -2790,7 +2814,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             : t("inject.descTrigger");
 
   const tokenDisplayUnit = tokenSymbol;
-  const injectUnit = injectTarget === "trigger" ? "BNB" : active.quoteSymbol;
+  const injectUnit = injectTarget === "trigger" ? "BNB" : injectTarget === "referral" ? tokenSymbol : active.quoteSymbol;
 
   const stats = active.stats;
   const quoteText = (value: bigint) => formatAmount(value, active.quoteDecimals, 6);
@@ -2883,7 +2907,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       { key: "floor", label: t("inject.tabFloor"), visible: true },
       { key: "dividend", label: t("inject.tabDividend"), visible: true },
       { key: "buyback", label: t("inject.tabBuyback"), visible: buybackEnabled },
-      { key: "referral", label: t("inject.tabReferral"), visible: false },
+      { key: "referral", label: t("inject.tabReferral"), visible: referralEnabled },
       { key: "trigger", label: t("inject.tabTrigger"), visible: buybackEnabled && !isNativeQuote },
     ] as const
   ).filter((tab) => tab.visible);
@@ -2999,7 +3023,6 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       <div className="mx-auto w-full max-w-[1440px] [&_dt]:[text-shadow:0_1px_10px_#060716a6] [&_dd]:[text-shadow:0_1px_12px_#060716c7]">
       <header className="relative z-10 min-w-0">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          <span className="hidden h-8 w-8 shrink-0 sm:block"><SilverMark /></span>
           <h2 className={`${waveCaption} text-[17px] font-semibold leading-tight tracking-tight text-white sm:text-lg lg:text-xl`}>{t("title")}</h2>
           <StatusBadge tone={riskTone}>{riskLabel}</StatusBadge>
           <div className="order-last flex w-full flex-wrap items-center gap-2 sm:order-none sm:w-auto sm:pl-1.5">
@@ -3150,7 +3173,6 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             <div className="flex flex-wrap gap-x-6 gap-y-1 text-[#edeaff]">
               <span className={vaultInk.floor}>{t("silver.sellRate")} +{premiumExtra}%</span>
               <span>{context.chainId === 97 ? t("badges.cooldownTest") : t("badges.cooldownReady")}</span>
-              <span>{t("stake.lockerFeeLabel")} {active.lockerFeeOk ? formatAmount(active.lockerCreationFee, 18, 8) : "—"} BNB</span>
             </div>
           </section>
         ) : null}
@@ -3831,10 +3853,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-2 text-[13px] text-[#becae1] sm:text-sm">
               <p aria-live="polite">{injectDescription}</p>
               <span
-                title={hasAccount ? `${formatAmount(injectWalletBalance, injectTarget === "trigger" ? 18 : active.quoteDecimals, 8)} ${injectUnit}` : undefined}
+                title={hasAccount ? `${formatAmount(injectWalletBalance, injectDecimals, 8)} ${injectUnit}` : undefined}
                 className="shrink-0 whitespace-nowrap"
               >
-                {t("inject.walletBal")} <strong className="font-semibold tabular-nums text-white">{hasAccount ? formatCompactAmount(injectWalletBalance, injectTarget === "trigger" ? 18 : active.quoteDecimals, 6) : "—"} {injectUnit}</strong>
+                {t("inject.walletBal")} <strong className="font-semibold tabular-nums text-white">{hasAccount ? formatCompactAmount(injectWalletBalance, injectDecimals, 6) : "—"} {injectUnit}</strong>
               </span>
             </div>
             <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_auto]">

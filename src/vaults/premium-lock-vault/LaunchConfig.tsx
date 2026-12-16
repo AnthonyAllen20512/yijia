@@ -97,18 +97,6 @@ function formatBpsPercent(bps: number): string {
   return Number.isInteger(pct) ? `${pct}%` : `${pct.toFixed(2)}%`;
 }
 
-function SilverMark() {
-  return (
-    <svg viewBox="0 0 48 46" aria-hidden="true" className="h-full w-full">
-      <path fill="#eeeaff" d="M2 9Q22 23 33 4L40 4C29 20 15 26 2 9Z" />
-      <path fill="#bbaefa" d="M1 14Q16 34 35 12L45 1C39 16 17 42 1 14Z" />
-      <path fill="#e1dcff" d="M4 23C17 35 29 24 37 15Q45 7 47 7C38 21 24 45 4 23Z" />
-      <path fill="#ffffff" d="M8 31Q21 39 36 23L46 13C36 32 21 47 8 31Z" />
-      <path fill="#ada2f4" d="M14 39Q27 41 39 27C32 40 22 46 14 39Z" />
-    </svg>
-  );
-}
-
 const LAUNCH_SILK_VERT = `
 attribute vec2 a_pos;
 varying vec2 v_uv;
@@ -992,18 +980,13 @@ export default function PremiumLockVaultLaunchConfig({
         <section className={glassSection}>
           <div className="p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex min-w-0 items-start gap-3">
-                <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.24] bg-white/[0.08] p-1.5 shadow-[inset_0_1px_1px_#ffffff36]">
-                  <SilverMark />
-                </span>
-                <div className="min-w-0 space-y-1">
-                  <h2 className="text-base font-semibold tracking-tight text-white sm:text-lg">
-                    {t("launchConfig.title")}
-                  </h2>
-                  <p className="max-w-2xl text-xs leading-5 text-[#cdd7ee] sm:text-sm">
-                    {t("launchConfig.description")}
-                  </p>
-                </div>
+              <div className="min-w-0 space-y-1">
+                <h2 className="text-base font-semibold tracking-tight text-white sm:text-lg">
+                  {t("launchConfig.title")}
+                </h2>
+                <p className="max-w-2xl text-xs leading-5 text-[#cdd7ee] sm:text-sm">
+                  {t("launchConfig.description")}
+                </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <StatusBadge tone={evaluation.isValid ? "success" : "warning"}>

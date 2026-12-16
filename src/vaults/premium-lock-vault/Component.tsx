@@ -3203,35 +3203,6 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 </button>
               ))}
             </div>
-            {buybackEnabled ? (
-              <div className={`${glassCard} mt-3 flex flex-col gap-2 bg-[#090c1b]/55 px-3 py-2.5 sm:flex-row sm:items-center sm:gap-4 sm:px-4`}>
-                <div className="flex shrink-0 items-center gap-2 text-xs font-medium text-[#e6ecff]">
-                  <span
-                    aria-hidden="true"
-                    className={`h-2 w-2 shrink-0 rounded-full ${buybackScheduled ? "bg-[#9eb8ff] shadow-[0_0_10px_#8eaaff]" : "bg-[#7f8ba8]"}`}
-                  />
-                  <span className="whitespace-nowrap">{t("panel.countdown")}</span>
-                </div>
-                <div
-                  role="progressbar"
-                  aria-label={t("panel.countdown")}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={buybackProgressExact}
-                  className="relative h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-white/[0.12] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)]"
-                >
-                  <div
-                    className="h-full rounded-full bg-[linear-gradient(90deg,#62a6ff,#9cb6ff_55%,#dbe5ff)] shadow-[0_0_12px_rgba(156,182,255,0.7)] transition-[width] duration-700 ease-linear"
-                    style={{ width: `${buybackProgressPct}%` }}
-                  />
-                </div>
-                <div className="flex shrink-0 items-center justify-end text-xs tabular-nums">
-                  <strong className={`whitespace-nowrap font-semibold ${buybackScheduled ? vaultInk.buyback : vaultInk.label}`}>
-                    {buybackCountdownLabel}
-                  </strong>
-                </div>
-              </div>
-            ) : null}
             {poolItems.map((pool,idx) => {
               if (poolFocus !== idx) return null;
               const ledgerCols =
@@ -3265,6 +3236,35 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 </section>
               );
             })}
+            {buybackEnabled ? (
+              <div className={`${glassCard} mt-3 flex flex-col gap-2 bg-[#090c1b]/55 px-3 py-2.5 sm:flex-row sm:items-center sm:gap-4 sm:px-4`}>
+                <div className="flex shrink-0 items-center gap-2 text-xs font-medium text-[#e6ecff]">
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 shrink-0 rounded-full ${buybackScheduled ? "bg-[#9eb8ff] shadow-[0_0_10px_#8eaaff]" : "bg-[#7f8ba8]"}`}
+                  />
+                  <span className="whitespace-nowrap">{t("panel.countdown")}</span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label={t("panel.countdown")}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={buybackProgressExact}
+                  className="relative h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-white/[0.12] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)]"
+                >
+                  <div
+                    className="h-full rounded-full bg-[linear-gradient(90deg,#62a6ff,#9cb6ff_55%,#dbe5ff)] shadow-[0_0_12px_rgba(156,182,255,0.7)] transition-[width] duration-700 ease-linear"
+                    style={{ width: `${buybackProgressPct}%` }}
+                  />
+                </div>
+                <div className="flex shrink-0 items-center justify-end text-xs tabular-nums">
+                  <strong className={`whitespace-nowrap font-semibold ${buybackScheduled ? vaultInk.buyback : vaultInk.label}`}>
+                    {buybackCountdownLabel}
+                  </strong>
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </section>

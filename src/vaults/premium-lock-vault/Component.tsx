@@ -2864,18 +2864,15 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       rows: [
         [t("vault.executions"), prettyCount(stats.revenue.buybackExecutions), "", prettyCount(stats.revenue.buybackExecutions)],
         [t("pools.buybackInterval"), t("labels.seconds", undefined, {sec: active.config.buyIntervalSeconds}), "", t("labels.seconds", undefined, {sec: active.config.buyIntervalSeconds})],
-        [t("vault.trigger"), formatAmount(active.triggerBnbReserve, 18, 6), "BNB", formatAmount(active.triggerBnbReserve, 18, 8)],
         [t("vault.buybackSpent"), quoteCompact(stats.revenue.buybackSpent), active.quoteSymbol, quoteText(stats.revenue.buybackSpent)],
         [t("vault.burned"), tokenCompact(stats.revenue.buybackBurned), tokenSymbol, tokenText(stats.revenue.buybackBurned)],
-        [t("vault.distributed"), tokenCompact(stats.revenue.buybackDistributed), tokenSymbol, tokenText(stats.revenue.buybackDistributed)],
       ],
     },
     {
       key: "referral", tone: vaultInk.referral, label: t("pools.referral"), bps: active.config.referralFundBps, display: tokenCompact(active.referralPool), fullDisplay: tokenText(active.referralPool), unit: tokenSymbol,
       rows: [
-        [t("vault.bindings"), prettyCount(stats.totalBindings), "", prettyCount(stats.totalBindings)],
-        [t("vault.referralSpent"), quoteCompact(stats.revenue.referralAllocated), active.quoteSymbol, quoteText(stats.revenue.referralAllocated)],
-        [t("vault.referralBought"), tokenCompact(stats.revenue.referralTokensBought), tokenSymbol, tokenText(stats.revenue.referralTokensBought)],
+        [t("vault.referralSpent", undefined, { quote: active.quoteSymbol }), quoteCompact(stats.revenue.referralAllocated), active.quoteSymbol, quoteText(stats.revenue.referralAllocated)],
+        [t("vault.referralBought", undefined, { symbol: tokenSymbol }), tokenCompact(stats.revenue.referralTokensBought), tokenSymbol, tokenText(stats.revenue.referralTokensBought)],
       ],
     },
   ] : [];
@@ -3206,13 +3203,15 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             {poolItems.map((pool,idx) => {
               if (poolFocus !== idx) return null;
               const ledgerCols =
-                pool.rows.length <= 3
-                  ? "grid-cols-1 sm:grid-cols-3"
-                  : pool.rows.length === 4
-                    ? "grid-cols-2 lg:grid-cols-4"
-                    : pool.rows.length === 5
-                      ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
-                      : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6";
+                pool.rows.length <= 2
+                  ? "grid-cols-1 sm:grid-cols-2"
+                  : pool.rows.length === 3
+                    ? "grid-cols-1 sm:grid-cols-3"
+                    : pool.rows.length === 4
+                      ? "grid-cols-2 lg:grid-cols-4"
+                      : pool.rows.length === 5
+                        ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
+                        : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6";
               return (
                 <section key={pool.key} aria-label={pool.label} className={`${glassCard} mt-3 bg-[#090c19]/65 p-3 sm:p-4`}>
                   <div className="mb-3 flex items-center justify-between gap-2 text-sm font-semibold text-white">

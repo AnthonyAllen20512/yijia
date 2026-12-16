@@ -1967,6 +1967,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       !inviterReaderAddr ||
       !inviterVaultAddr ||
       !trimmed ||
+      trimmed.toLowerCase() === ZERO_ADDRESS.toLowerCase() ||
       !isValidAddress(trimmed)
     ) {
       setInviterCheck({ candidate: trimmed, checking: false, valid: null, reason: null });
@@ -2145,7 +2146,13 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       return t("stake.insufficientFeeBnb");
     }
     const trimmedInv = inviterInput.trim();
-    if (referralEnabled && !userIsRootInviter && !active.userBindingFinalized && trimmedInv) {
+    if (
+      referralEnabled &&
+      !userIsRootInviter &&
+      !active.userBindingFinalized &&
+      trimmedInv &&
+      trimmedInv.toLowerCase() !== ZERO_ADDRESS.toLowerCase()
+    ) {
       if (!isValidAddress(trimmedInv)) return t("errors.invalidInviterFormat");
       if (!usingPreviewData && (inviterCheck.candidate !== trimmedInv || inviterCheck.checking)) return t("stake.inviterChecking");
       if (inviterCheck.candidate === trimmedInv && inviterCheck.checkError) {
@@ -2186,6 +2193,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const redeemBlockError = useMemo(() => {
     if (!hasRealSnapshot || (!usingPreviewData && !context.userAddress)) return null;
     if (!effectiveDexEnabled) return null;
+    if (!usingPreviewData && (!active.redemptionPair || active.redemptionPair.toLowerCase() === ZERO_ADDRESS.toLowerCase())) {
+      return t("errors.invalidPrice");
+    }
     if (active.floorBudget <= 0n) return t("redeem.insufficientPool");
     if (parsedRedeemAmount > 0n && parsedRedeemAmount > active.userQuotaAvailable) {
       return t("redeem.exceedsQuota");
@@ -2193,9 +2203,14 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     if (redeemWalletNeeded > active.userTokenBalance) {
       return t("redeem.insufficientWalletToken");
     }
+    if (parsedRedeemAmount > 0n && active.premiumPriceX18 > 0n && sale.quote === 0n) {
+      return t("redeem.unfillable");
+    }
     return null;
   }, [
     active.floorBudget,
+    active.premiumPriceX18,
+    active.redemptionPair,
     active.userQuotaAvailable,
     active.userTokenBalance,
     context.userAddress,
@@ -2203,6 +2218,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     hasRealSnapshot,
     parsedRedeemAmount,
     redeemWalletNeeded,
+    sale.quote,
     t,
     usingPreviewData,
   ]);
@@ -2489,6 +2505,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           snap.config.minStakePrincipal <= parsedStakeAmount && snap.activeTicketCount < activeLimit &&
           snap.userBindingFinalized === params.initialSnapshot.userBindingFinalized;
         if (action === "redeem") return snap.isPremiumEnabled && snap.floorBudget > 0n &&
+          snap.redemptionPair.toLowerCase() !== ZERO_ADDRESS.toLowerCase() &&
           snap.userQuotaAvailable >= parsedRedeemAmount && snap.userTokenBalance >= redeemWalletNeeded &&
           (!useUnclaimedFirst || snap.redeemBatchUnclaimedTotal >= redeemBatchUnclaimed);
         if (action === "inject") return (injectTarget === "trigger"
@@ -2925,7 +2942,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       : injectTarget === "dividend"
         ? t("inject.descDividend")
         : injectTarget === "buyback"
-          ? t("inject.descBuyback")
+          ? t("inject.descBuyback", undefined, { cap: formatBpsPercent(active.poolCapBps) })
           : injectTarget === "referral"
             ? t("inject.descReferral")
             : t("inject.descTrigger");

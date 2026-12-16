@@ -594,7 +594,7 @@ type VaultStats = Pick<ReaderSummary, "totalTickets" | "totalBindings" | "quoteB
   revenue: Pick<ReaderSummary["revenue"],
     "floorAllocated" | "injectedFloor" | "dividendAllocated" | "injectedDividend" |
     "buybackBurned" | "buybackDistributed" | "buybackSpent" |
-    "buybackExecutions" | "referralTokensBought" | "referralAllocated">;
+    "buybackExecutions" | "referralTokensBought" | "referralTokensFunded" | "referralTokensPaid" | "referralAllocated">;
 };
 
 interface VaultSnapshot {
@@ -916,6 +916,8 @@ function buildPreviewSnapshot(isDexListed: boolean, nowSec: number, chainId: num
         buybackSpent: parseTokenAmount("30.74", quoteDecimals),
         buybackExecutions: 36n,
         referralTokensBought: parseTokenAmount("1705000", 18),
+        referralTokensFunded: 0n,
+        referralTokensPaid: parseTokenAmount("1285000", 18),
         referralAllocated: parseTokenAmount("16.078", quoteDecimals),
       },
     },
@@ -2895,8 +2897,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     {
       key: "referral", tone: vaultInk.referral, label: t("pools.referral"), bps: active.config.referralFundBps, display: tokenCompact(active.referralPool), fullDisplay: tokenText(active.referralPool), unit: tokenSymbol,
       rows: [
-        [t("vault.referralSpent", undefined, { quote: active.quoteSymbol }), quoteCompact(stats.revenue.referralAllocated), active.quoteSymbol, quoteText(stats.revenue.referralAllocated)],
-        [t("vault.referralBought", undefined, { symbol: tokenSymbol }), tokenCompact(stats.revenue.referralTokensBought), tokenSymbol, tokenText(stats.revenue.referralTokensBought)],
+        [t("vault.referralPoolTokens"), tokenCompact(active.referralPool), tokenSymbol, tokenText(active.referralPool)],
+        [t("vault.referralInflow"), tokenCompact(stats.revenue.referralTokensBought + stats.revenue.referralTokensFunded), tokenSymbol, tokenText(stats.revenue.referralTokensBought + stats.revenue.referralTokensFunded)],
+        [t("vault.referralDistributed"), tokenCompact(stats.revenue.referralTokensPaid), tokenSymbol, tokenText(stats.revenue.referralTokensPaid)],
       ],
     },
   ] : [];

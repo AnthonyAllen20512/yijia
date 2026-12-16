@@ -2939,7 +2939,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       badge: `+${premiumExtra}%`,
       status: !effectiveDexEnabled ? marketPhaseLabel
         : cooldownRemainingSec > 0 ? t("badges.cooldownWaiting", undefined, { time: formatCountdown(cooldownRemainingSec) })
-          : t("badges.noCooldown"),
+          : "",
     },
   ] as const;
   const claimItems = [
@@ -3174,7 +3174,6 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             <p>{t("silver.quotaHelp")} {t("silver.ruleSale")}</p>
             <div className="flex flex-wrap gap-x-6 gap-y-1 text-[#edeaff]">
               <span className={vaultInk.floor}>{t("silver.sellRate")} +{premiumExtra}%</span>
-              <span>{context.chainId === 97 ? t("badges.cooldownTest") : t("badges.cooldownReady")}</span>
             </div>
           </section>
         ) : null}
@@ -3430,7 +3429,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                             <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#94eac9]"/>{t("redeem.ready")}
                           </span>
                         ) : null}
-                        <span className={cooldownRemainingSec > 0 ? vaultInk.floor : vaultInk.label}>{status}</span>
+                        {status ? <span className={cooldownRemainingSec > 0 ? vaultInk.floor : vaultInk.label}>{status}</span> : null}
                       </span>
                     </div>
                   )}

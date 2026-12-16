@@ -3808,12 +3808,14 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 {metric(t("referral.claimedTotal"), tokenCompact(active.userReferralPaid), tokenSymbol, formatAmount(active.userReferralPaid, tokenDecimals, 5), vaultInk.referral)}
                 {metric(t("referral.poolTokens"), tokenCompact(active.referralPool), tokenSymbol, tokenText(active.referralPool), "text-white", true)}
               </dl>
-              <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#abb6ce]">
-                <span>{t("silver.inviter")}</span>
-                {active.userInviter && active.userInviter !== ZERO_ADDRESS ? (
-                  <AddressLink address={active.userInviter} explorerBaseUrl={context.explorerBaseUrl}/>
-                ) : <span className="font-medium text-[#f3f5ff]">{hasAccount ? t("referral.unbound") : "—"}</span>}
-              </div>
+              {!userIsRootInviter ? (
+                <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#abb6ce]">
+                  <span>{t("silver.inviter")}</span>
+                  {active.userInviter && active.userInviter !== ZERO_ADDRESS ? (
+                    <AddressLink address={active.userInviter} explorerBaseUrl={context.explorerBaseUrl}/>
+                  ) : <span className="font-medium text-[#f3f5ff]">{hasAccount ? t("referral.unbound") : "—"}</span>}
+                </div>
+              ) : null}
             </section>
           ) : null}
         </div>

@@ -2878,7 +2878,6 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     {
       key: "dividend", tone: vaultInk.dividend, label: t("pools.dividend"), bps: active.config.dividendFundBps, display: quoteCompact(active.dividendBudget), fullDisplay: quoteText(active.dividendBudget), unit: active.quoteSymbol,
       rows: [
-        [t("vault.tickets"), prettyCount(stats.totalTickets), "", prettyCount(stats.totalTickets)],
         [t("vault.returned"), tokenCompact(stats.totals.principalClaimed), tokenSymbol, tokenText(stats.totals.principalClaimed)],
         [t("vault.outstanding"), tokenCompact(stats.totals.locked - stats.totals.principalClaimed), tokenSymbol, tokenText(stats.totals.locked - stats.totals.principalClaimed)],
         [t("vault.allocated"), quoteCompact(stats.revenue.dividendAllocated + stats.revenue.injectedDividend), active.quoteSymbol, quoteText(stats.revenue.dividendAllocated + stats.revenue.injectedDividend)],

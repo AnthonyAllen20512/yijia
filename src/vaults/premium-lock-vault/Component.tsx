@@ -3034,10 +3034,10 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const premiumExtra = formatBpsPercent(active.config.premiumExtraBps);
   const actionSummary = [
     actionTab === "stake"
-      ? {label: t("silver.locked"), tone: "text-white", value: tokenCompact(myLocked), full: balanceText, raw: myLocked}
+      ? {label: t("silver.myLocked"), tone: "text-white", value: tokenCompact(myLocked), full: balanceText, raw: myLocked}
       : {label: t("kpi.premiumPool"), tone: "text-white", value: quoteCompact(active.floorBudget), full: quoteText(active.floorBudget), raw: active.floorBudget, pool: true},
-    {label: t("silver.principal"), tone: totalUnclaimedPrincipal > 0n ? vaultInk.stake : vaultInk.label, value: tokenCompact(totalUnclaimedPrincipal), full: tokenText(totalUnclaimedPrincipal), raw: totalUnclaimedPrincipal},
-    {label: t("redeem.availableQuota"), tone: active.userQuotaAvailable > 0n ? vaultInk.floor : vaultInk.label, value: tokenCompact(active.userQuotaAvailable), full: tokenText(active.userQuotaAvailable), raw: active.userQuotaAvailable, hint: true},
+    {label: t("silver.myPrincipal"), tone: totalUnclaimedPrincipal > 0n ? vaultInk.stake : vaultInk.label, value: tokenCompact(totalUnclaimedPrincipal), full: tokenText(totalUnclaimedPrincipal), raw: totalUnclaimedPrincipal},
+    {label: t("redeem.myAvailableQuota"), tone: active.userQuotaAvailable > 0n ? vaultInk.floor : vaultInk.label, value: tokenCompact(active.userQuotaAvailable), full: tokenText(active.userQuotaAvailable), raw: active.userQuotaAvailable, hint: true},
   ];
   const operations = [
     {
@@ -3046,7 +3046,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       badge: t(context.chainId === 97 ? "panel.minutes" : "panel.days", undefined, { days: active.config.lockDays }),
       status: active.activeTicketCount > 0
         ? t("badges.activeCount", undefined, { count: active.activeTicketCount })
-        : t("badges.unlimitedSlots"),
+        : "",
     },
     {
       action: "redeem",
@@ -3528,7 +3528,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                       {active.config.minStakePrincipal > 0n ? (
                         <span>{t("stake.minStakeHint", undefined, {min:formatAmount(active.config.minStakePrincipal,tokenDecimals,6),symbol:tokenDisplayUnit})}</span>
                       ) : null}
-                      <span className="ml-auto">{hasAccount ? status : "—"}</span>
+                      {hasAccount && status ? <span className="ml-auto">{status}</span> : null}
                     </div>
                   ) : (
                     <div className="mt-2 flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-xs tabular-nums text-[#b3bfd9] [@container(min-width:420px)]:text-[13px]">

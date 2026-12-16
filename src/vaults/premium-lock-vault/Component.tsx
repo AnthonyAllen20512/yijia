@@ -648,8 +648,10 @@ interface VaultSnapshot {
   userIsQualifiedInviter: boolean;
   userNextRedeemAt: number;
   readerTimeOffset: number;
+  snapshotTimestamp: number;
   activeLockedTotal: bigint;
   activeUnclaimedTotal: bigint;
+  redeemBatchUnclaimedTotal: bigint;
   activeDividendPending: bigint;
   activeWeightTotal: bigint;
   userWeightShareBps: bigint;
@@ -947,8 +949,10 @@ function buildPreviewSnapshot(isDexListed: boolean, nowSec: number, chainId: num
     userIsQualifiedInviter: true,
     userNextRedeemAt: 0,
     readerTimeOffset: 0,
+    snapshotTimestamp: nowSec,
     activeLockedTotal: previewTickets.reduce((sum, item) => sum + item.locked, 0n),
     activeUnclaimedTotal: previewTickets.reduce((sum, item) => sum + item.unclaimedPrincipal, 0n),
+    redeemBatchUnclaimedTotal: previewTickets.reduce((sum, item) => sum + item.unclaimedPrincipal, 0n),
     activeDividendPending: previewTickets.reduce((sum, item) => sum + item.dividendPending, 0n),
     activeWeightTotal: previewTickets.reduce((sum, item) => sum + item.weight, 0n),
     userWeightShareBps: 327n,
@@ -1026,8 +1030,10 @@ function buildEmptyVaultSnapshot(nowSec: number): VaultSnapshot {
     userIsQualifiedInviter: false,
     userNextRedeemAt: 0,
     readerTimeOffset: 0,
+    snapshotTimestamp: nowSec,
     activeLockedTotal: 0n,
     activeUnclaimedTotal: 0n,
+    redeemBatchUnclaimedTotal: 0n,
     activeDividendPending: 0n,
     activeWeightTotal: 0n,
     userWeightShareBps: 0n,
@@ -1132,6 +1138,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   const switchBusyRef = useRef(false);
   const switchRef = useRef(0);
   const activityRef = useRef(0);
+  const lastCycleRefreshRef = useRef("");
+  const lastBuybackRefreshRef = useRef("");
   const pending = readOnly || sdk.wallet.isWrongNetwork || !sdk.wallet.isConnected || sdk.wallet.chainId !== context.chainId ||
     sdk.wallet.address?.toLowerCase() !== context.userAddress?.toLowerCase() ? [] : [...transactions.values()].filter(item => item.scope === transactionScope);
   const blocked = (action: WriteActionKey) => pending.some(tx => tx.status !== "reverted" && conflicts(tx.action, action));
@@ -1320,6 +1328,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     setLoadingPage(false);
     setInviterRetrySeq(0);
     setInviterCheck({ candidate: "", checking: false, valid: null, reason: null, checkError: false });
+    lastCycleRefreshRef.current = "";
+    lastBuybackRefreshRef.current = "";
     setBusyAction(null);
     setBusyKind(null);
     setBusyStage(null);
@@ -1499,6 +1509,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         let userNextRedeemAt = 0;
         let activeLockedTotal = 0n;
         let activeUnclaimedTotal = 0n;
+        let redeemBatchUnclaimedTotal = 0n;
         let activeDividendPending = 0n;
         let activeWeightTotal = 0n;
         let userWeightShareBps = 0n;
@@ -1606,6 +1617,58 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             .sort(oldestFirst);
           if (!uSum.hasMoreTickets) {
             activeTicketCount = activeTickets.filter((item) => !item.matured).length;
+          } else {
+            // AnchorVaultReader.userSummary aggregates only the most recent 50 tickets;
+            // paginate older tickets [0 .. total - 50) via userTicketsPage for exact full-account totals.
+            const olderTotal = totalTicketCount - uRecentRaw.length;
+            const olderOffsets: bigint[] = [];
+            for (let off = 0; off < olderTotal; off += 50) {
+              olderOffsets.push(BigInt(off));
+            }
+            const olderTickets: TicketView[] = [];
+            const olderChunkSize = 5;
+            for (let start = 0; start < olderOffsets.length; start += olderChunkSize) {
+              if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) return null;
+              const slice = olderOffsets.slice(start, start + olderChunkSize);
+              const pages = await Promise.all(
+                slice.map((off) => {
+                  const pageLim = off + 50n > BigInt(olderTotal) ? BigInt(olderTotal) - off : 50n;
+                  return readPremium(currentSdk, "userTicketsPage", [
+                    currentContext.vaultAddress,
+                    currentContext.userAddress as Address,
+                    off,
+                    pageLim,
+                  ]);
+                }),
+              );
+              for (let idx = 0; idx < pages.length; idx++) {
+                const oPage = pages[idx];
+                const expectedOff = slice[idx];
+                const expectedLim = expectedOff + 50n > BigInt(olderTotal) ? BigInt(olderTotal) - expectedOff : 50n;
+                if (
+                  oPage.meta.total !== uSum.totalTicketCount ||
+                  oPage.meta.offset !== expectedOff ||
+                  BigInt(oPage.items.length) !== expectedLim
+                ) {
+                  throw new Error("Reader older ticket page changed");
+                }
+                for (const item of oPage.items) {
+                  olderTickets.push(mapReaderTicket(item, lockDays, chainNow, releaseCycleSeconds(currentContext.chainId)));
+                }
+              }
+            }
+            const allAccountTickets = [...olderTickets, ...activeTickets];
+            activeTicketCount = allAccountTickets.filter((item) => !item.matured).length;
+            activeLockedTotal = allAccountTickets.reduce((sum, item) => sum + item.locked, 0n);
+            activeWeightTotal = allAccountTickets.reduce((sum, item) => sum + item.weight, 0n);
+            userWeightShareBps = globalRaw.globalWeight > 0n && activeWeightTotal > 0n
+              ? (activeWeightTotal * BPS_DENOM) / globalRaw.globalWeight
+              : 0n;
+            const first50Claimable = allAccountTickets
+              .filter((item) => item.unclaimedPrincipal > 0n)
+              .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+              .slice(0, 50);
+            redeemBatchUnclaimedTotal = first50Claimable.reduce((sum, item) => sum + item.unclaimedPrincipal, 0n);
           }
 
           if (uSum.totalTicketCount > 0n) {
@@ -1653,6 +1716,9 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
             claimableDividendIds = allDividendIds;
             activeUnclaimedTotal = claimablePrincipalSum;
             activeDividendPending = claimableDividendSum;
+            if (!uSum.hasMoreTickets || allPrincipalIds.length <= 50) {
+              redeemBatchUnclaimedTotal = claimablePrincipalSum;
+            }
           }
 
           ({ pagedTickets, ticketPageMeta } = await readTicketPage(
@@ -1671,6 +1737,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           portalStatus: Number(metaRaw.portalStatus),
           lockerFeeOk: globalRaw.lockerFeeOk,
           readerTimeOffset,
+          snapshotTimestamp: chainNow,
           config: {
             floorFundBps: Number(globalRaw.config.floorFundBps),
             dividendFundBps: Number(globalRaw.config.dividendFundBps),
@@ -1733,6 +1800,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           userNextRedeemAt,
           activeLockedTotal,
           activeUnclaimedTotal,
+          redeemBatchUnclaimedTotal,
           activeDividendPending,
           activeWeightTotal,
           userWeightShareBps,
@@ -1753,6 +1821,18 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
         setSnapshot(nextSnapshot);
         setReadError(null);
         setLoadingReader(false);
+        // Automatically clear any stalled confirmed_syncing tx once background/manual Reader poll catches up
+        if (activeTxTokenRef.current === 0) {
+          for (const tx of [...transactions.values()]) {
+            if (tx.scope === transactionScope && tx.status === "confirmed_syncing" && readerCaughtUp(tx, nextSnapshot)) {
+              saveTransaction(tx);
+              if (tx.kind === "action") {
+                if (nextSnapshot.isPremiumEnabled && live.current.market !== "dex-listed") setWaitingMarket(true);
+                live.current.sdk.notify.success(t(tx.message));
+              }
+            }
+          }
+        }
         return nextSnapshot;
       } catch {
         if (!mountedRef.current || scopeKeyRef.current !== capturedScope || loadSeqRef.current !== seq) {
@@ -1774,6 +1854,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       readTicketPage,
       scopeKey,
       t,
+      transactionScope,
     ],
   );
 
@@ -1823,6 +1904,40 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     }, 20_000);
     return () => clearInterval(timer);
   }, [loadData]);
+
+  // Trigger an automatic Reader refresh shortly after a release cycle or scheduled buyback window crosses
+  useEffect(() => {
+    if (!snapshot || usingPreviewData || activeTxTokenRef.current !== 0 || pagePendingRef.current) return;
+    const estChainNow = nowSec + snapshot.readerTimeOffset;
+    const cycle = releaseCycleSeconds(context.chainId);
+    const tzOffset = context.chainId === 97 ? 0 : 8 * 3600;
+    const snapBucket = Math.floor((snapshot.snapshotTimestamp + tzOffset) / cycle);
+    const liveBucket = Math.floor((estChainNow + tzOffset) / cycle);
+    if (liveBucket > snapBucket) {
+      const key = `${scopeKey}:cycle:${liveBucket}`;
+      if (lastCycleRefreshRef.current !== key) {
+        lastCycleRefreshRef.current = key;
+        const timer = setTimeout(() => {
+          if (mountedRef.current && scopeKeyRef.current === scopeKey && activeTxTokenRef.current === 0 && !pagePendingRef.current) {
+            void loadData();
+          }
+        }, 2_000);
+        return () => clearTimeout(timer);
+      }
+    }
+    if (snapshot.nextBuybackAt > 0 && estChainNow >= snapshot.nextBuybackAt) {
+      const key = `${scopeKey}:buyback:${snapshot.nextBuybackAt}`;
+      if (lastBuybackRefreshRef.current !== key) {
+        lastBuybackRefreshRef.current = key;
+        const timer = setTimeout(() => {
+          if (mountedRef.current && scopeKeyRef.current === scopeKey && activeTxTokenRef.current === 0 && !pagePendingRef.current) {
+            void loadData();
+          }
+        }, 4_000);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [context.chainId, loadData, nowSec, scopeKey, snapshot, usingPreviewData]);
 
   useEffect(() => {
     if (dexAvailable) setWaitingMarket(false);
@@ -1952,6 +2067,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
   );
 
   const totalUnclaimedPrincipal = active.activeUnclaimedTotal;
+  const redeemBatchUnclaimed = active.redeemBatchUnclaimedTotal;
   const totalClaimableDividends = active.activeDividendPending;
   const totalMyWeight = active.activeWeightTotal;
   const mySharePct = (Number(active.userWeightShareBps) / 100).toFixed(2);
@@ -1965,12 +2081,12 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
 
   const redeemWalletNeeded = useMemo(() => {
     if (!useUnclaimedFirst) return parsedRedeemAmount;
-    return parsedRedeemAmount > totalUnclaimedPrincipal ? parsedRedeemAmount - totalUnclaimedPrincipal : 0n;
-  }, [parsedRedeemAmount, totalUnclaimedPrincipal, useUnclaimedFirst]);
+    return parsedRedeemAmount > redeemBatchUnclaimed ? parsedRedeemAmount - redeemBatchUnclaimed : 0n;
+  }, [parsedRedeemAmount, redeemBatchUnclaimed, useUnclaimedFirst]);
 
   // Indicative only. The signed Reader quote at submission still determines the fill.
   const sale = useMemo(() => {
-    const principal = useUnclaimedFirst ? totalUnclaimedPrincipal : 0n;
+    const principal = useUnclaimedFirst ? redeemBatchUnclaimed : 0n;
     const funds = active.userTokenBalance + principal;
     const quota = active.userQuotaAvailable;
     const available = funds < quota ? funds : quota;
@@ -1985,7 +2101,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       quote: fill * rate / scale,
       poolLimited: limit < available && parsedRedeemAmount > limit,
     };
-  }, [useUnclaimedFirst, totalUnclaimedPrincipal, active.userTokenBalance, active.userQuotaAvailable,
+  }, [useUnclaimedFirst, redeemBatchUnclaimed, active.userTokenBalance, active.userQuotaAvailable,
     active.premiumPriceX18, active.quoteDecimals, active.floorBudget, tokenDecimals, parsedRedeemAmount]);
 
   const cooldownRemainingSec = Math.max(0, active.userNextRedeemAt - (nowSec + active.readerTimeOffset));
@@ -2277,13 +2393,13 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
     setBusyStage("syncing");
     // refetch() only signals the host. A receipt is not a Reader snapshot.
     void live.current.sdk.refetch().catch(() => undefined);
-    // A manual refresh can hit the same cached block as the initial receipt.
+    // A manual refresh or transient load-balanced RPC node can lag or drift right after receipt; retry all 6 attempts.
     for (let i = 0; i < 6; i++) {
       if (i) await new Promise(resolve => setTimeout(resolve, 1500));
       if (!operation.current()) return null;
       const fresh = await loadData();
-      if (!operation.current() || !fresh) return null;
-      if (!readerCaughtUp(tx, fresh)) continue;
+      if (!operation.current()) return null;
+      if (!fresh || !readerCaughtUp(tx, fresh)) continue;
       saveTransaction(tx);
       const message = tx.kind === "action" ? tx.message
         : automatic && operation.canSubmit() ? "messages.approveSuccess" : "messages.approveRecovered";
@@ -2359,7 +2475,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       return syncConfirmed(tx, operation, true);
     };
     try {
-      setBusyKind(approval ? "approve" : "action");
+      setBusyKind(approval && !approval.isSynced(params.initialSnapshot) ? "approve" : "action");
       setBusyStage("preparing");
       let latest = await loadData();
       if (!latest || !operation.canSubmit()) return;
@@ -2374,7 +2490,7 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
           snap.userBindingFinalized === params.initialSnapshot.userBindingFinalized;
         if (action === "redeem") return snap.isPremiumEnabled && snap.floorBudget > 0n &&
           snap.userQuotaAvailable >= parsedRedeemAmount && snap.userTokenBalance >= redeemWalletNeeded &&
-          (!useUnclaimedFirst || snap.activeUnclaimedTotal >= totalUnclaimedPrincipal);
+          (!useUnclaimedFirst || snap.redeemBatchUnclaimedTotal >= redeemBatchUnclaimed);
         if (action === "inject") return (injectTarget === "trigger"
           ? snap.userNativeBalance
           : injectTarget === "referral"
@@ -2445,20 +2561,18 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       action: "stake",
       initialSnapshot: active,
       successMessageKey: "messages.stakeSuccess",
-      approval: stakeNeedsApproval
-        ? {
-            amount: parsedStakeAmount,
-            simulate: () =>
-              live.current.sdk.simulateContract({
-                contract: "token",
-                address: context.tokenAddress,
-                abi: erc20Abi,
-                functionName: "approve",
-                args: [context.vaultAddress, parsedStakeAmount],
-              }),
-            isSynced: (snap) => snap.userTokenAllowance >= parsedStakeAmount,
-          }
-        : undefined,
+      approval: {
+        amount: parsedStakeAmount,
+        simulate: () =>
+          live.current.sdk.simulateContract({
+            contract: "token",
+            address: context.tokenAddress,
+            abi: erc20Abi,
+            functionName: "approve",
+            args: [context.vaultAddress, parsedStakeAmount],
+          }),
+        isSynced: (snap) => snap.userTokenAllowance >= parsedStakeAmount,
+      },
       simulate: (_prepared, latestSnapshot) => {
         if (!latestSnapshot.lockerFeeOk) throw new Error(t("reader.feeUnknown"));
         const inviterArg: Address =
@@ -2542,12 +2656,12 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       action: "redeem",
       initialSnapshot: active,
       successMessageKey: "messages.redeemSuccess",
-      preApproveCheck: redeemNeedsApproval
+      preApproveCheck: redeemWalletNeeded > 0n
         ? async (initialSnap) => {
             await fetchRedeemQuote(initialSnap);
           }
         : undefined,
-      approval: redeemNeedsApproval
+      approval: redeemWalletNeeded > 0n
         ? {
             amount: redeemWalletNeeded,
             simulate: () =>
@@ -2677,8 +2791,8 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
       action: "inject",
       initialSnapshot: active,
       successMessageKey: "messages.injectSuccess",
-      approval: injectNeedsApproval
-        ? injectTarget === "referral"
+      approval:
+        injectTarget === "referral"
           ? {
               amount: parsedInjectAmount,
               simulate: () =>
@@ -2691,19 +2805,20 @@ export default function PremiumLockVaultComponent(_props: VaultComponentProps) {
                 }),
               isSynced: (snap) => snap.userTokenAllowance >= parsedInjectAmount,
             }
-          : {
-              amount: parsedInjectAmount,
-              simulate: () =>
-                live.current.sdk.simulateContract({
-                  contract: "token",
-                  address: quoteTokenAddress,
-                  abi: erc20Abi,
-                  functionName: "approve",
-                  args: [context.vaultAddress, parsedInjectAmount],
-                }),
-              isSynced: (snap) => snap.userQuoteAllowance >= parsedInjectAmount,
-            }
-        : undefined,
+          : !isNativeQuote && injectTarget !== "trigger"
+            ? {
+                amount: parsedInjectAmount,
+                simulate: () =>
+                  live.current.sdk.simulateContract({
+                    contract: "token",
+                    address: quoteTokenAddress,
+                    abi: erc20Abi,
+                    functionName: "approve",
+                    args: [context.vaultAddress, parsedInjectAmount],
+                  }),
+                isSynced: (snap) => snap.userQuoteAllowance >= parsedInjectAmount,
+              }
+            : undefined,
       simulate: () =>
         injectTarget === "trigger"
           ? live.current.sdk.simulateContract({
